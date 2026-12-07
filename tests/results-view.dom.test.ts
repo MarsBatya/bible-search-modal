@@ -15,6 +15,7 @@ import {
 	attachParallelResults,
 	renderResultsList,
 	renderMultiSelectBar,
+	scrollSelectionIntoView,
 	updateSelection,
 	updateVerseSelection,
 } from '../src/ui/results-view';
@@ -212,5 +213,52 @@ describe('results rendering DOM', () => {
 		expect(parallel?.getAttribute('aria-selected')).toBe('true');
 		expect(parallel?.getAttribute('role')).toBe('gridcell');
 		expect(parallel?.id).toBe('bible-search-result-0-parallel');
+	});
+
+	it('centers the verse card directly inside the container when layout geometry is available', () => {
+		const root = container();
+		const verses = [verse(16), verse(17), verse(18)];
+		renderResultsList(
+			root,
+			verses,
+			options({ parallelResults: [verse(16, 'RST'), verse(17, 'RST'), verse(18, 'RST')] }),
+			-1
+		);
+
+		Object.defineProperty(root, 'clientHeight', { value: 300, configurable: true });
+		Object.defineProperty(root, 'scrollHeight', { value: 1200, configurable: true });
+		root.scrollTop = 0;
+		root.getBoundingClientRect = () => ({ top: 100, height: 300 }) as DOMRect;
+
+		const rows = resultRows(root);
+		rows[1]!.getBoundingClientRect = () => ({ top: 600 - root.scrollTop, height: 100 }) as DOMRect;
+		rows[2]!.getBoundingClientRect = () => ({ top: 1150 - root.scrollTop, height: 100 }) as DOMRect;
+
+		updateSelection(root, 1, 'main', 'center');
+		expect(root.scrollTop).toBe(400);
+		expect(scrollIntoView).not.toHaveBeenCalled();
+
+		// Clamps to maxScrollTop (1200 - 300 = 900) for verses near the bottom of the chapter.
+		scrollSelectionIntoView(root, 2, 'main', 'center');
+		expect(root.scrollTop).toBe(900);
+		expect(scrollIntoView).not.toHaveBeenCalled();
+	});
+
+	it('top-aligns with an inset when centering a verse card taller than the container', () => {
+		const root = container();
+		const verses = [verse(16), verse(17)];
+		renderResultsList(root, verses, options(), -1);
+
+		Object.defineProperty(root, 'clientHeight', { value: 200, configurable: true });
+		Object.defineProperty(root, 'scrollHeight', { value: 1000, configurable: true });
+		root.scrollTop = 0;
+		root.getBoundingClientRect = () => ({ top: 50, height: 200 }) as DOMRect;
+
+		const rows = resultRows(root);
+		rows[1]!.getBoundingClientRect = () => ({ top: 400 - root.scrollTop, height: 260 }) as DOMRect;
+
+		scrollSelectionIntoView(root, 1, 'main', 'center');
+		expect(root.scrollTop).toBe(342);
+		expect(scrollIntoView).not.toHaveBeenCalled();
 	});
 });

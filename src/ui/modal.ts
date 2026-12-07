@@ -19,6 +19,7 @@ import {
 	renderResultsList,
 	appendResultsList,
 	attachParallelResults,
+	scrollSelectionIntoView,
 	updateSelection,
 	updateVerseSelection,
 	resultBlockId,
@@ -110,6 +111,10 @@ export class BibleSearchModal extends Modal {
 	private currentSearchAbortController: AbortController | null = null;
 	private currentPrimaryPromise: Promise<void> = Promise.resolve();
 	private databaseSetupPanel: DatabaseSetupPanel | null = null;
+	private expandScrollAnchor: { requestId: number; verse: Verse } | null = null;
+	private expandScrollRafId: number | null = null;
+	private expandScrollSettleTimer: number | null = null;
+	private expandScrollResizeObserver: ResizeObserver | null = null;
 
 	// Debounce delay (ms) - adjust for mobile responsiveness
 	private readonly DEBOUNCE_DELAY = 150;
@@ -228,6 +233,10 @@ export class BibleSearchModal extends Modal {
 				'aria-label': 'Bible search results',
 			},
 		});
+		const cancelExpandAnchor = () => this.clearExpandScrollAnchor();
+		this.resultsContainer.addEventListener('wheel', cancelExpandAnchor, { passive: true });
+		this.resultsContainer.addEventListener('touchstart', cancelExpandAnchor, { passive: true });
+		this.resultsContainer.addEventListener('pointerdown', cancelExpandAnchor, { passive: true });
 		this.statusContainer = contentEl.createDiv({
 			cls: 'search-status',
 			attr: { role: 'status', 'aria-live': 'polite' },
@@ -275,16 +284,22 @@ export class BibleSearchModal extends Modal {
 	private handleSearch(
 		query: string,
 		immediate = false,
-		reference?: ChapterReference
+		reference?: ChapterReference,
+		focusVerse?: Verse
 	): void {
 		const requestId = ++this.requestId;
 		this.searchQuery = query;
 		this.pendingReference = reference;
 		this.selectedIndex = -1;
 		this.activeColumn = 'main';
+		this.clearExpandScrollAnchor();
 		this.clearResultData();
 		this.currentSearchAbortController?.abort();
 		this.clearTimers();
+		if (focusVerse) {
+			this.expandScrollAnchor = { requestId, verse: focusVerse };
+			this.observeExpandContainerResize(requestId);
+		}
 
 		// Any ordinary search leaves chapter navigation; a structured
 		// chapter lookup replaces the snapshot only when a new one was taken.
@@ -418,6 +433,7 @@ export class BibleSearchModal extends Modal {
 		const { snapshot } = navigation;
 		const requestId = ++this.requestId;
 		this.clearTimers();
+		this.clearExpandScrollAnchor();
 		this.currentSearchAbortController?.abort();
 		this.currentSearchAbortController = null;
 		this.pendingReference = undefined;
@@ -505,10 +521,26 @@ export class BibleSearchModal extends Modal {
 					this.sourceContainer.setText(`Showing ${result.sourceDb}`);
 					this.finishPending(requestId);
 					this.updateNavigationControls();
-					primaryDone();
 					if (result.results.length === 0) {
 						showNoResults(this.resultsContainer, query);
-					} else this.renderResults();
+						this.clearExpandScrollAnchor();
+					} else {
+						if (this.isExpandAnchorActive(requestId)) {
+							const targetIndex = this.findVerseIndex(this.expandScrollAnchor!.verse);
+							if (targetIndex !== -1) {
+								this.selectedIndex = targetIndex;
+								this.activeColumn = 'main';
+							} else {
+								this.clearExpandScrollAnchor();
+							}
+						}
+						this.resultsContainer.scrollTop = 0;
+						this.renderResults();
+						if (this.isExpandAnchorActive(requestId) && this.selectedIndex !== -1) {
+							this.alignExpandedVerse(requestId);
+						}
+					}
+					primaryDone();
 				},
 				(result) => {
 					// Counterparts arrived after the primary rows rendered -
@@ -516,6 +548,9 @@ export class BibleSearchModal extends Modal {
 					if (!this.hasCurrentResults()) return;
 					this.parallelResults = result.parallelResults;
 					this.attachParallelResults();
+					if (this.isExpandAnchorActive(requestId) && this.selectedIndex !== -1) {
+						this.alignExpandedVerse(requestId);
+					}
 				}, () => this.currentResults, { reference });
 		} catch (error) {
 			if (isCurrent()) {
@@ -530,6 +565,9 @@ export class BibleSearchModal extends Modal {
 			}
 		} finally {
 			primaryDone();
+			if (this.isExpandAnchorActive(requestId)) {
+				this.scheduleExpandAnchorSettle(requestId);
+			}
 		}
 	}
 
@@ -580,6 +618,7 @@ export class BibleSearchModal extends Modal {
 	private handleClear() {
 		++this.requestId;
 		this.clearTimers();
+		this.clearExpandScrollAnchor();
 		if (this.currentSearchAbortController) {
 			this.currentSearchAbortController.abort();
 			this.currentSearchAbortController = null;
@@ -694,6 +733,7 @@ export class BibleSearchModal extends Modal {
 		const step = steps[next]!;
 		this.selectedIndex = step.row;
 		this.activeColumn = step.column;
+		this.clearExpandScrollAnchor();
 		this.updateResultsSelection();
 	}
 
@@ -710,6 +750,7 @@ export class BibleSearchModal extends Modal {
 		const step = steps[previous]!;
 		this.selectedIndex = step.row;
 		this.activeColumn = step.column;
+		this.clearExpandScrollAnchor();
 		this.updateResultsSelection();
 	}
 
@@ -717,8 +758,8 @@ export class BibleSearchModal extends Modal {
 	 * Update the visual selection and expose the active block to assistive
 	 * technology through aria-activedescendant.
 	 */
-	private updateResultsSelection() {
-		updateSelection(this.resultsContainer, this.selectedIndex, this.activeColumn);
+	private updateResultsSelection(block: ScrollLogicalPosition = 'nearest') {
+		updateSelection(this.resultsContainer, this.selectedIndex, this.activeColumn, block);
 		if (this.selectedIndex >= 0) {
 			this.searchInput.setAttribute(
 				'aria-activedescendant',
@@ -727,6 +768,78 @@ export class BibleSearchModal extends Modal {
 		} else {
 			this.searchInput.removeAttribute('aria-activedescendant');
 		}
+	}
+
+	private findVerseIndex(verse: Verse): number {
+		return this.currentResults.findIndex(
+			(v) =>
+				v.translation === verse.translation &&
+				v.book_number === verse.book_number &&
+				v.chapter === verse.chapter &&
+				v.verse === verse.verse
+		);
+	}
+
+	private isExpandAnchorActive(requestId: number): boolean {
+		return this.isCurrent(requestId) && this.expandScrollAnchor?.requestId === requestId;
+	}
+
+	private clearExpandScrollAnchor(): void {
+		this.expandScrollAnchor = null;
+		if (this.expandScrollRafId !== null && typeof window.cancelAnimationFrame === 'function') {
+			window.cancelAnimationFrame(this.expandScrollRafId);
+		}
+		this.expandScrollRafId = null;
+		if (this.expandScrollSettleTimer !== null) {
+			window.clearTimeout(this.expandScrollSettleTimer);
+		}
+		this.expandScrollSettleTimer = null;
+		this.expandScrollResizeObserver?.disconnect();
+		this.expandScrollResizeObserver = null;
+	}
+
+	private observeExpandContainerResize(requestId: number): void {
+		if (typeof ResizeObserver !== 'function') return;
+		this.expandScrollResizeObserver?.disconnect();
+		this.expandScrollResizeObserver = new ResizeObserver(() => {
+			if (this.isExpandAnchorActive(requestId) && this.selectedIndex !== -1) {
+				this.alignExpandedVerse(requestId);
+			}
+		});
+		this.expandScrollResizeObserver.observe(this.resultsContainer);
+	}
+
+	private alignExpandedVerse(requestId: number): void {
+		this.updateResultsSelection('center');
+		if (this.expandScrollRafId !== null && typeof window.cancelAnimationFrame === 'function') {
+			window.cancelAnimationFrame(this.expandScrollRafId);
+			this.expandScrollRafId = null;
+		}
+		if (typeof window.requestAnimationFrame === 'function') {
+			this.expandScrollRafId = window.requestAnimationFrame(() => {
+				this.expandScrollRafId = null;
+				if (this.isExpandAnchorActive(requestId) && this.selectedIndex !== -1) {
+					scrollSelectionIntoView(
+						this.resultsContainer,
+						this.selectedIndex,
+						this.activeColumn,
+						'center'
+					);
+				}
+			});
+		}
+	}
+
+	private scheduleExpandAnchorSettle(requestId: number): void {
+		if (this.expandScrollSettleTimer !== null) {
+			window.clearTimeout(this.expandScrollSettleTimer);
+		}
+		this.expandScrollSettleTimer = window.setTimeout(() => {
+			this.expandScrollSettleTimer = null;
+			if (this.expandScrollAnchor?.requestId === requestId) {
+				this.clearExpandScrollAnchor();
+			}
+		}, 350);
 	}
 
 	/**
@@ -897,25 +1010,17 @@ export class BibleSearchModal extends Modal {
 
 		const query = formatChapterQuery(reference);
 		this.searchInput.value = query;
-		this.searchInput.focus();
-		this.handleSearch(query, true, reference);
+		if (Platform.isMobile) {
+			this.searchInput.blur();
+		} else {
+			this.searchInput.focus({ preventScroll: true });
+		}
+		this.handleSearch(query, true, reference, verse);
 		const requestId = this.requestId;
 		// The immediate search is already running; wait for its primary result.
 		await this.currentPrimaryPromise;
 		if (!this.isCurrent(requestId) || !this.hasCurrentResults()) return;
 
-		const index = this.currentResults.findIndex(
-			(v) =>
-				v.translation === verse.translation &&
-				v.book_number === verse.book_number &&
-				v.chapter === verse.chapter &&
-				v.verse === verse.verse
-		);
-		if (index !== -1) {
-			this.selectedIndex = index;
-			this.activeColumn = 'main';
-			this.updateResultsSelection();
-		}
 		this.updateNavigationControls();
 	}
 
@@ -1167,6 +1272,7 @@ export class BibleSearchModal extends Modal {
 		this.closed = true;
 		++this.requestId;
 		this.clearTimers();
+		this.clearExpandScrollAnchor();
 		this.currentSearchAbortController?.abort();
 		this.currentSearchAbortController = null;
 		this.pendingReference = undefined;

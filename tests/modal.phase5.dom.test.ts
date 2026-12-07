@@ -408,4 +408,282 @@ describe('modal phase 5 interaction', () => {
 		expect(blur).toHaveBeenCalledOnce();
 		modal.onClose();
 	});
+
+	it('centers expanded verse on primary render and re-centers after parallel rows attach', async () => {
+		const chapter = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => verse(n));
+		const parallelChapter = chapter.map((v) => verse(v.verse, { translation: 'RST' }));
+		let resolveParallel!: () => void;
+		const parallelReady = new Promise<void>((resolve) => {
+			resolveParallel = resolve;
+		});
+
+		let callCount = 0;
+		coordinateMock.mockImplementation(
+			async (
+				query: string,
+				_selection: unknown,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void,
+				onParallel: (result: SearchResult) => void
+			) => {
+				callCount++;
+				if (callCount === 1) {
+					onPrimary(
+						primaryResult({
+							results: [chapter[4]!],
+							query,
+							isAddressSearch: false,
+						})
+					);
+					return;
+				}
+				onPrimary(
+					primaryResult({
+						results: chapter,
+						query,
+						isAddressSearch: true,
+					})
+				);
+				await parallelReady;
+				onParallel(
+					primaryResult({
+						results: chapter,
+						parallelResults: parallelChapter,
+						query,
+						isAddressSearch: true,
+					})
+				);
+			}
+		);
+
+		const modal = createModal(createPlugin({ lastQuery: 'grace', showParallel: true }));
+		await settle();
+
+		const container = modal['resultsContainer'];
+		const installDynamicLayout = () => {
+			Object.defineProperty(container, 'clientHeight', { value: 200, configurable: true });
+			Object.defineProperty(container, 'scrollHeight', {
+				get: () => {
+					const rows = Array.from(container.querySelectorAll('.bible-verse-result'));
+					return rows.reduce((sum, row) => sum + (row.querySelector('.parallel-verse') ? 140 : 80), 0);
+				},
+				configurable: true,
+			});
+			container.getBoundingClientRect = () => ({ top: 0, height: 200 }) as DOMRect;
+			const rows = Array.from(container.querySelectorAll<HTMLElement>('.bible-verse-result'));
+			rows.forEach((row, index) => {
+				row.getBoundingClientRect = () => {
+					let top = 0;
+					for (let i = 0; i < index; i++) {
+						top += rows[i]?.querySelector('.parallel-verse') ? 140 : 80;
+					}
+					const height = row.querySelector('.parallel-verse') ? 140 : 80;
+					return { top: top - container.scrollTop, height } as DOMRect;
+				};
+			});
+		};
+
+		const origRenderResults = modal['renderResults'].bind(modal);
+		vi.spyOn(modal as never, 'renderResults' as never).mockImplementation(() => {
+			origRenderResults();
+			installDynamicLayout();
+		});
+
+		await modal['expandToChapter'](chapter[4]!);
+		// Primary render: row 4 at top 320, height 80 -> offset (200 - 80)/2 = 60 -> scrollTop 260.
+		expect(modal['selectedIndex']).toBe(4);
+		expect(container.scrollTop).toBe(260);
+
+		resolveParallel();
+		await settle();
+		// After parallel rows attach: rows 0..3 grow to 140px each, row 4 moves to 560px, height 140 -> offset 30 -> scrollTop 530.
+		expect(container.scrollTop).toBe(530);
+		modal.onClose();
+	});
+
+	it('stops re-centering after user interaction on results container', async () => {
+		const chapter = [verse(1), verse(2), verse(3)];
+		const parallelChapter = [
+			verse(1, { translation: 'RST' }),
+			verse(2, { translation: 'RST' }),
+			verse(3, { translation: 'RST' }),
+		];
+		let resolveParallel!: () => void;
+		const parallelReady = new Promise<void>((resolve) => {
+			resolveParallel = resolve;
+		});
+
+		let callCount = 0;
+		coordinateMock.mockImplementation(
+			async (
+				query: string,
+				_selection: unknown,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void,
+				onParallel: (result: SearchResult) => void
+			) => {
+				callCount++;
+				if (callCount === 1) {
+					onPrimary(primaryResult({ results: [chapter[2]!], query, isAddressSearch: false }));
+					return;
+				}
+				onPrimary(primaryResult({ results: chapter, query, isAddressSearch: true }));
+				await parallelReady;
+				onParallel(
+					primaryResult({
+						results: chapter,
+						parallelResults: parallelChapter,
+						query,
+						isAddressSearch: true,
+					})
+				);
+			}
+		);
+
+		const modal = createModal(createPlugin({ lastQuery: 'grace', showParallel: true }));
+		await settle();
+
+		const container = modal['resultsContainer'];
+		const installDynamicLayout = () => {
+			Object.defineProperty(container, 'clientHeight', { value: 200, configurable: true });
+			Object.defineProperty(container, 'scrollHeight', { value: 600, configurable: true });
+			container.getBoundingClientRect = () => ({ top: 0, height: 200 }) as DOMRect;
+			const rows = Array.from(container.querySelectorAll<HTMLElement>('.bible-verse-result'));
+			rows.forEach((row, index) => {
+				row.getBoundingClientRect = () => {
+					let top = 0;
+					for (let i = 0; i < index; i++) {
+						top += rows[i]?.querySelector('.parallel-verse') ? 140 : 80;
+					}
+					const height = row.querySelector('.parallel-verse') ? 140 : 80;
+					return { top: top - container.scrollTop, height } as DOMRect;
+				};
+			});
+		};
+		const origRenderResults = modal['renderResults'].bind(modal);
+		vi.spyOn(modal as never, 'renderResults' as never).mockImplementation(() => {
+			origRenderResults();
+			installDynamicLayout();
+		});
+
+		await modal['expandToChapter'](chapter[2]!);
+		expect(container.scrollTop).toBe(100);
+
+		container.scrollTop = 40;
+		container.dispatchEvent(new Event('wheel'));
+
+		resolveParallel();
+		await settle();
+		expect(container.scrollTop).toBe(40);
+		modal.onClose();
+	});
+
+	it('blurs input on mobile and focuses with preventScroll on desktop when expanding', async () => {
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				_selection: unknown,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void
+			) => {
+				onPrimary(primaryResult({ results: [verse(16)], query }));
+				return Promise.resolve();
+			}
+		);
+
+		platformMock.isMobile = true;
+		const mobileModal = createModal(createPlugin({ lastQuery: 'grace' }));
+		await settle();
+		const mobileBlur = vi.spyOn(mobileModal['searchInput'], 'blur');
+		const mobileFocus = vi.spyOn(mobileModal['searchInput'], 'focus');
+		await mobileModal['expandToChapter'](verse(16));
+		expect(mobileBlur).toHaveBeenCalledOnce();
+		expect(mobileFocus).not.toHaveBeenCalled();
+		mobileModal.onClose();
+
+		platformMock.isMobile = false;
+		const desktopModal = createModal(createPlugin({ lastQuery: 'grace' }));
+		await settle();
+		const desktopFocus = vi.spyOn(desktopModal['searchInput'], 'focus');
+		await desktopModal['expandToChapter'](verse(16));
+		expect(desktopFocus).toHaveBeenCalledWith({ preventScroll: true });
+		desktopModal.onClose();
+	});
+
+	it('re-centers on container ResizeObserver and disconnects on close', async () => {
+		const chapter = [verse(1), verse(2), verse(3)];
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				_selection: unknown,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void
+			) => {
+				onPrimary(primaryResult({ results: chapter, query, isAddressSearch: true }));
+				return Promise.resolve();
+			}
+		);
+
+		let observerCallback: (() => void) | null = null;
+		const disconnectMock = vi.fn();
+		const observeMock = vi.fn();
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor(cb: ResizeObserverCallback) {
+					observerCallback = () => cb([], this);
+				}
+				observe = observeMock;
+				unobserve = vi.fn();
+				disconnect = disconnectMock;
+			}
+		);
+
+		try {
+			const modal = createModal(createPlugin({ lastQuery: 'grace' }));
+			await settle();
+
+			const container = modal['resultsContainer'];
+			let containerHeight = 200;
+			const origRenderResults = modal['renderResults'].bind(modal);
+			vi.spyOn(modal as never, 'renderResults' as never).mockImplementation(() => {
+				origRenderResults();
+				Object.defineProperty(container, 'clientHeight', {
+					get: () => containerHeight,
+					configurable: true,
+				});
+				Object.defineProperty(container, 'scrollHeight', { value: 600, configurable: true });
+				container.getBoundingClientRect = () =>
+					({ top: 0, height: containerHeight }) as DOMRect;
+				const rows = Array.from(container.querySelectorAll<HTMLElement>('.bible-verse-result'));
+				rows.forEach((row, index) => {
+					row.getBoundingClientRect = () =>
+						({ top: index * 100 - container.scrollTop, height: 100 }) as DOMRect;
+				});
+			});
+
+			await modal['expandToChapter'](chapter[2]!);
+			expect(observeMock).toHaveBeenCalledWith(container);
+			// row 2 top = 200, height = 100, clientHeight = 200 -> offset 50 -> scrollTop 150
+			expect(container.scrollTop).toBe(150);
+
+			containerHeight = 300;
+			observerCallback?.();
+			// row 2 top = 200, height = 100, clientHeight = 300 -> offset 100 -> scrollTop 100
+			expect(container.scrollTop).toBe(100);
+
+			modal.onClose();
+			expect(disconnectMock).toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

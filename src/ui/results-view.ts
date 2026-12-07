@@ -552,6 +552,71 @@ export function renderMultiSelectBar(
 }
 
 /**
+ * Scroll `target` inside `container` using container geometry when layout is
+ * available so outer modal/document ancestors are never scrolled. Falls back
+ * to `scrollIntoView` in headless/zero-geometry environments like jsdom.
+ */
+function scrollBlockIntoContainer(
+	container: HTMLElement,
+	target: HTMLElement,
+	block: ScrollLogicalPosition
+): void {
+	const containerRect = container.getBoundingClientRect();
+	const targetRect = target.getBoundingClientRect();
+
+	if (container.clientHeight > 0 && targetRect.height > 0 && containerRect.height > 0) {
+		const targetTop = targetRect.top - containerRect.top + container.scrollTop;
+		const targetBottom = targetTop + targetRect.height;
+		const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+		const clamp = (value: number) => Math.max(0, Math.min(value, maxScrollTop));
+
+		if (block === 'center') {
+			const offset =
+				targetRect.height < container.clientHeight
+					? (container.clientHeight - targetRect.height) / 2
+					: 8;
+			container.scrollTop = clamp(targetTop - offset);
+		} else if (block === 'start') {
+			container.scrollTop = clamp(targetTop);
+		} else if (block === 'end') {
+			container.scrollTop = clamp(targetBottom - container.clientHeight);
+		} else {
+			if (targetTop < container.scrollTop) {
+				container.scrollTop = clamp(targetTop);
+			} else if (targetBottom > container.scrollTop + container.clientHeight) {
+				container.scrollTop = clamp(targetBottom - container.clientHeight);
+			}
+		}
+		return;
+	}
+
+	target.scrollIntoView({ behavior: 'auto', block });
+}
+
+function resolveScrollTarget(el: HTMLElement, block: ScrollLogicalPosition): HTMLElement {
+	return block === 'center' ? (el.closest<HTMLElement>('.bible-verse-result') ?? el) : el;
+}
+
+/**
+ * Scroll the currently selected verse block into view inside `container`.
+ */
+export function scrollSelectionIntoView(
+	container: HTMLElement,
+	selectedIndex: number,
+	activeColumn: ActiveColumn = 'main',
+	block: ScrollLogicalPosition = 'nearest'
+): void {
+	if (selectedIndex < 0) return;
+
+	const el = container.querySelector<HTMLElement>(
+		`[data-block-index="${selectedIndex}"][data-block-column="${activeColumn}"]`
+	);
+	if (!el) return;
+
+	scrollBlockIntoContainer(container, resolveScrollTarget(el, block), block);
+}
+
+/**
  * Update the active result. Keyboard navigation can move between the primary
  * and parallel verse in the same row, so the active column is tracked too.
  * Scrolling is immediate (not smooth) so arrow-key navigation keeps up with
@@ -560,7 +625,8 @@ export function renderMultiSelectBar(
 export function updateSelection(
 	container: HTMLElement,
 	selectedIndex: number,
-	activeColumn: ActiveColumn = 'main'
+	activeColumn: ActiveColumn = 'main',
+	block: ScrollLogicalPosition = 'nearest'
 ): void {
 	const results = container.querySelectorAll('.bible-verse-result');
 
@@ -575,7 +641,7 @@ export function updateSelection(
 		el.classList.toggle('active-verse', active);
 		el.setAttribute('aria-selected', String(active));
 		if (active) {
-			el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+			scrollBlockIntoContainer(container, resolveScrollTarget(el, block), block);
 		}
 	});
 }
