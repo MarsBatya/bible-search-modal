@@ -69,6 +69,7 @@ interface FakePluginOptions {
 
 function createPlugin(options: FakePluginOptions = {}) {
 	const session = {
+		lastQuery: options.lastQuery ?? '',
 		translation: options.translation ?? ('Auto' as const),
 		showParallel: options.showParallel ?? false,
 	};
@@ -83,8 +84,10 @@ function createPlugin(options: FakePluginOptions = {}) {
 			ensureDb: vi.fn().mockResolvedValue({ isLoaded: true }),
 			getDb: vi.fn(),
 		}),
-		getLastSearchQuery: () => options.lastQuery ?? '',
-		setLastSearchQuery: vi.fn(),
+		getLastSearchQuery: () => session.lastQuery,
+		setLastSearchQuery: vi.fn((query: string) => {
+			session.lastQuery = query;
+		}),
 		getTranslationSelection: () => session.translation,
 		setTranslationSelection: vi.fn((selection: typeof session.translation) => {
 			session.translation = selection;
@@ -685,5 +688,320 @@ describe('modal phase 5 interaction', () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it('rolls translation back to Auto on clear button and manual deletion after chapter expand', async () => {
+		const calls: Array<{ query: string; selection: string; options: unknown }> = [];
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				selection: string,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void,
+				_onParallel: unknown,
+				_getCurrent: unknown,
+				options: unknown
+			) => {
+				calls.push({ query, selection, options });
+				onPrimary(
+					primaryResult({
+						results: [verse(16)],
+						query,
+						isAddressSearch: calls.length > 1,
+					})
+				);
+				return Promise.resolve();
+			}
+		);
+
+		const plugin = createPlugin({ lastQuery: 'grace' });
+		const modal = createModal(plugin);
+		await settle();
+
+		await modal['expandToChapter'](verse(16));
+		expect(calls[1]?.selection).toBe('KJV');
+		expect(calls[1]?.options).toEqual({
+			reference: {
+				book_number: 430,
+				chapter: 3,
+				translation: 'KJV',
+				book_name_short: 'John',
+			},
+		});
+		expect(modal['translationSelection']).toBe('KJV');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+		expect(
+			modal.contentEl.querySelector<HTMLInputElement>('input[type="radio"][value="KJV"]')
+				?.checked
+		).toBe(true);
+
+		// Clear via clear button -> rolls back to Auto and clears chapter navigation state.
+		modal.contentEl.querySelector<HTMLButtonElement>('.bible-search-clear')!.click();
+		await settle();
+
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+		expect(plugin.setTranslationSelection).toHaveBeenCalledWith('Auto');
+		expect(modal['navigation']).toBeNull();
+		expect(modal['pendingReference']).toBeUndefined();
+		expect(
+			modal.contentEl.querySelector<HTMLInputElement>('input[type="radio"][value="Auto"]')
+				?.checked
+		).toBe(true);
+
+		// Expand again, then manually delete input to empty and whitespace-only.
+		modal['handleSearch']('grace', true);
+		await settle();
+		await modal['expandToChapter'](verse(16));
+		expect(modal['translationSelection']).toBe('KJV');
+
+		vi.useFakeTimers();
+		try {
+			const input = modal['searchInput'];
+			input.value = '';
+			input.dispatchEvent(new Event('input'));
+			await vi.advanceTimersByTimeAsync(150);
+			await settle();
+
+			expect(modal['translationSelection']).toBe('Auto');
+			expect(plugin.getTranslationSelection()).toBe('Auto');
+			expect(modal['navigation']).toBeNull();
+			expect(modal['pendingReference']).toBeUndefined();
+			expect(
+				modal.contentEl.querySelector<HTMLInputElement>('input[type="radio"][value="Auto"]')
+					?.checked
+			).toBe(true);
+
+			// Whitespace-only input also resets to Auto.
+			modal.setTranslationSelection('RST');
+			expect(modal['translationSelection']).toBe('RST');
+			input.value = '   ';
+			input.dispatchEvent(new Event('input'));
+			await vi.advanceTimersByTimeAsync(150);
+			await settle();
+
+			expect(modal['translationSelection']).toBe('Auto');
+			expect(plugin.getTranslationSelection()).toBe('Auto');
+			expect(
+				modal.contentEl.querySelector<HTMLInputElement>('input[type="radio"][value="Auto"]')
+					?.checked
+			).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			modal.onClose();
+		}
+	});
+
+	it('routes Russian search to Auto after expand, close/reopen, and clear or direct overwrite', async () => {
+		const calls: Array<{ query: string; selection: string; options: unknown }> = [];
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				selection: string,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void,
+				_onParallel: unknown,
+				_getCurrent: unknown,
+				options: unknown
+			) => {
+				calls.push({ query, selection, options });
+				onPrimary(
+					primaryResult({
+						results: [verse(16)],
+						query,
+						isAddressSearch: false,
+					})
+				);
+				return Promise.resolve();
+			}
+		);
+
+		const plugin = createPlugin();
+
+		// Session 1: search "grace" -> expand to John 3 (KJV) -> close modal (simulating verse paste).
+		const firstModal = createModal(plugin);
+		firstModal['handleSearch']('grace', true);
+		await settle();
+		await firstModal['expandToChapter'](verse(16));
+		expect(firstModal['searchInput'].value).toBe('John 3');
+		expect(calls[1]?.selection).toBe('KJV');
+		firstModal.onClose();
+		expect(plugin.getLastSearchQuery()).toBe('John 3');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+
+		// Session 2a: reopen -> pre-filled "John 3" -> clear -> search "благодать" -> Auto.
+		const reopenedForClear = createModal(plugin);
+		await settle();
+		expect(reopenedForClear['translationSelection']).toBe('Auto');
+		expect(
+			reopenedForClear.contentEl.querySelector<HTMLInputElement>(
+				'input[type="radio"][value="Auto"]'
+			)?.checked
+		).toBe(true);
+
+		reopenedForClear.contentEl
+			.querySelector<HTMLButtonElement>('.bible-search-clear')!
+			.click();
+		reopenedForClear['handleSearch']('благодать', true);
+		await settle();
+
+		const clearSearchCall = calls.at(-1);
+		expect(clearSearchCall).toEqual({
+			query: 'благодать',
+			selection: 'Auto',
+			options: { reference: undefined },
+		});
+		reopenedForClear.onClose();
+
+		// Session 2b: reopen -> directly overwrite pre-selected "John 3" with "благодать" (no "" step).
+		plugin.setLastSearchQuery('John 3');
+		const reopenedForOverwrite = createModal(plugin);
+		await settle();
+
+		vi.useFakeTimers();
+		try {
+			const input = reopenedForOverwrite['searchInput'];
+			input.value = 'благодать';
+			input.dispatchEvent(new Event('input'));
+			await vi.advanceTimersByTimeAsync(150);
+			await settle();
+		} finally {
+			vi.useRealTimers();
+		}
+
+		const overwriteCall = calls.at(-1);
+		expect(overwriteCall).toEqual({
+			query: 'благодать',
+			selection: 'Auto',
+			options: { reference: undefined },
+		});
+		expect(reopenedForOverwrite['translationSelection']).toBe('Auto');
+		reopenedForOverwrite.onClose();
+	});
+
+	it('restores Auto when typing a new query in chapter mode and keeps Back to results snapshot', async () => {
+		const calls: Array<{ query: string; selection: string; options: unknown }> = [];
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				selection: string,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void,
+				_onParallel: unknown,
+				_getCurrent: unknown,
+				options: unknown
+			) => {
+				calls.push({ query, selection, options });
+				onPrimary(
+					primaryResult({
+						results: [verse(16)],
+						query,
+						isAddressSearch: false,
+					})
+				);
+				return Promise.resolve();
+			}
+		);
+
+		const plugin = createPlugin({ lastQuery: 'grace' });
+		const modal = createModal(plugin);
+		await settle();
+
+		await modal['expandToChapter'](verse(16));
+		expect(modal['translationSelection']).toBe('KJV');
+
+		// Clicking Auto inside chapter mode keeps chapter pinned locally without leaking to plugin session.
+		const autoRadio = modal.contentEl.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="Auto"]'
+		)!;
+		autoRadio.checked = true;
+		autoRadio.dispatchEvent(new Event('change'));
+		expect(modal['translationSelection']).toBe('KJV');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+
+		// Switching to RST inside chapter mode then clicking Back to results restores pre-expand Auto.
+		const rstRadio = modal.contentEl.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="RST"]'
+		)!;
+		rstRadio.checked = true;
+		rstRadio.dispatchEvent(new Event('change'));
+		await settle();
+		expect(calls.at(-1)?.selection).toBe('RST');
+
+		modal['backToResultsButton']!.click();
+		await settle();
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+		expect(autoRadio.checked).toBe(true);
+
+		// Expand again, then type a new query directly in chapter mode -> leaves chapter mode & restores Auto.
+		await modal['expandToChapter'](verse(16));
+		expect(modal['translationSelection']).toBe('KJV');
+
+		modal['handleSearch']('благодать', true);
+		await settle();
+		expect(modal['navigation']).toBeNull();
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(autoRadio.checked).toBe(true);
+		expect(calls.at(-1)).toEqual({
+			query: 'благодать',
+			selection: 'Auto',
+			options: { reference: undefined },
+		});
+		modal.onClose();
+	});
+
+	it('preserves manual KJV/RST override until cleared and keeps selection on empty input', async () => {
+		coordinateMock.mockImplementation(
+			(
+				query: string,
+				_selection: string,
+				_show: boolean,
+				_provider: unknown,
+				_isCurrent: () => boolean,
+				onPrimary: (result: SearchResult) => void
+			) => {
+				onPrimary(primaryResult({ results: [verse(16)], query, isAddressSearch: false }));
+				return Promise.resolve();
+			}
+		);
+
+		const plugin = createPlugin({ lastQuery: 'grace' });
+		const firstModal = createModal(plugin);
+		await settle();
+
+		// Manual KJV override persists across reopen while query is non-empty.
+		firstModal.setTranslationSelection('KJV');
+		await settle();
+		firstModal.onClose();
+		expect(plugin.getTranslationSelection()).toBe('KJV');
+
+		const reopened = createModal(plugin);
+		await settle();
+		expect(reopened['translationSelection']).toBe('KJV');
+
+		// Clearing resets manual override back to Auto.
+		reopened.contentEl.querySelector<HTMLButtonElement>('.bible-search-clear')!.click();
+		await settle();
+		expect(reopened['translationSelection']).toBe('Auto');
+		expect(plugin.getTranslationSelection()).toBe('Auto');
+
+		// Selecting RST on an empty input stays RST instead of resetting to Auto.
+		coordinateMock.mockClear();
+		reopened.setTranslationSelection('RST');
+		expect(reopened['translationSelection']).toBe('RST');
+		expect(plugin.getTranslationSelection()).toBe('RST');
+		expect(coordinateMock).not.toHaveBeenCalled();
+		expect(
+			reopened.contentEl.querySelector<HTMLInputElement>('input[type="radio"][value="RST"]')
+				?.checked
+		).toBe(true);
+		reopened.onClose();
 	});
 });

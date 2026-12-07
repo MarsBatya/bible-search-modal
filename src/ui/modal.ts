@@ -141,6 +141,23 @@ export class BibleSearchModal extends Modal {
 		this.initialQuery = query;
 	}
 
+	/** Synchronize modal translation state, optional plugin session state, and control UI. */
+	private syncTranslationSelection(
+		selection: TranslationSelection,
+		persist = true
+	): void {
+		this.translationSelection = selection;
+		if (persist) {
+			this.plugin.setTranslationSelection(selection);
+		}
+		this.translationControls?.setSelection(selection);
+	}
+
+	/** Roll translation selection back to Auto across modal, session, and UI controls. */
+	private resetTranslationSelection(): void {
+		this.syncTranslationSelection('Auto', true);
+	}
+
 	/** Used by translation controls and external callers. */
 	setTranslationSelection(selection: TranslationSelection): void {
 		if (this.translationSelection === selection || this.closed) return;
@@ -151,24 +168,20 @@ export class BibleSearchModal extends Modal {
 		const reference = this.navigation?.reference;
 		if (reference) {
 			if (selection === 'Auto') {
-				this.translationSelection = reference.translation;
-				this.plugin.setTranslationSelection(reference.translation);
-				this.translationControls?.setSelection(reference.translation);
+				this.syncTranslationSelection(reference.translation, false);
 				return;
 			}
-			this.translationSelection = selection;
-			this.plugin.setTranslationSelection(selection);
-			this.translationControls?.setSelection(selection);
+			this.syncTranslationSelection(selection, true);
 			const next = { ...reference, translation: selection };
 			this.navigation!.reference = next;
 			this.handleSearch(formatChapterQuery(next), true, next);
 			return;
 		}
 
-		this.translationSelection = selection;
-		this.plugin.setTranslationSelection(selection);
-		this.translationControls?.setSelection(selection);
-		this.handleSearch(this.searchInput.value, true);
+		this.syncTranslationSelection(selection, true);
+		if (this.searchInput.value.trim()) {
+			this.handleSearch(this.searchInput.value, true);
+		}
 	}
 
 	/** Change whether counterpart verses are shown, re-querying immediately. */
@@ -301,12 +314,11 @@ export class BibleSearchModal extends Modal {
 			this.observeExpandContainerResize(requestId);
 		}
 
-		// Any ordinary search leaves chapter navigation; a structured
-		// chapter lookup replaces the snapshot only when a new one was taken.
-		if (!reference) this.clearNavigation();
-
 		// Clear previous debounce timer
 		if (!query.trim()) {
+			this.pendingReference = undefined;
+			this.clearNavigation(false);
+			this.resetTranslationSelection();
 			this.resultsContainer.empty();
 			this.statusContainer.empty();
 			this.sourceContainer.empty();
@@ -314,6 +326,10 @@ export class BibleSearchModal extends Modal {
 			this.checkEmptySetup();
 			return;
 		}
+
+		// Any ordinary search leaves chapter navigation; a structured
+		// chapter lookup replaces the snapshot only when a new one was taken.
+		if (!reference) this.clearNavigation();
 
 		// Old rows remain visible, but their callbacks are guarded by request ID.
 		this.resultsContainer.setAttribute('aria-busy', 'true');
@@ -391,9 +407,16 @@ export class BibleSearchModal extends Modal {
 	}
 
 	/** Drop chapter-navigation history (ordinary searches start a new trail). */
-	private clearNavigation(): void {
+	private clearNavigation(restoreSessionSelection = true): void {
 		if (!this.navigation && this.backToResultsButton === null) return;
+		const hadNavigation = this.navigation !== null;
 		this.navigation = null;
+		if (hadNavigation && restoreSessionSelection) {
+			const sessionSelection = this.plugin.getTranslationSelection();
+			if (this.translationSelection !== sessionSelection) {
+				this.syncTranslationSelection(sessionSelection, false);
+			}
+		}
 		this.updateNavigationControls();
 	}
 
@@ -443,9 +466,7 @@ export class BibleSearchModal extends Modal {
 
 		this.searchInput.value = snapshot.query;
 		this.searchQuery = snapshot.query;
-		this.translationSelection = snapshot.translationSelection;
-		this.plugin.setTranslationSelection(snapshot.translationSelection);
-		this.translationControls?.setSelection(snapshot.translationSelection);
+		this.syncTranslationSelection(snapshot.translationSelection, true);
 		this.showParallel = snapshot.showParallel;
 		this.plugin.setShowParallel(snapshot.showParallel);
 		this.translationControls?.setShowParallel(snapshot.showParallel);
@@ -628,7 +649,8 @@ export class BibleSearchModal extends Modal {
 		this.pendingReference = undefined;
 		this.selectedIndex = -1;
 		this.activeColumn = 'main';
-		this.clearNavigation();
+		this.clearNavigation(false);
+		this.resetTranslationSelection();
 		this.clearResultData();
 		this.resultsContainer.empty();
 		this.statusContainer.empty();
@@ -1002,11 +1024,10 @@ export class BibleSearchModal extends Modal {
 		}
 		this.updateNavigationControls();
 
-		// Pin the chapter to the translation the verse came from, without
-		// letting the generic "translation changed" re-search run first.
-		this.translationSelection = reference.translation;
-		this.plugin.setTranslationSelection(reference.translation);
-		this.translationControls?.setSelection(reference.translation);
+		// Pin the chapter locally to the translation the verse came from
+		// without persisting the temporary chapter lock to the plugin session
+		// or letting the generic "translation changed" re-search run first.
+		this.syncTranslationSelection(reference.translation, false);
 
 		const query = formatChapterQuery(reference);
 		this.searchInput.value = query;

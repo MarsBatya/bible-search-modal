@@ -263,6 +263,69 @@ describe('modal search state', () => {
 		expect(modal['parallelResults']).toEqual([undefined, verse]);
 		modal.onClose();
 	});
+
+	it('rolls manual translation override back to Auto on clear and empty search', async () => {
+		searchMock.mockResolvedValue({
+			results: [verse],
+			sourceDb: 'KJV',
+			query: 'grace',
+			isAddressSearch: false,
+		});
+		let sessionSelection: 'Auto' | 'KJV' | 'RST' = 'Auto';
+		const setTranslationSelection = vi.fn((selection: typeof sessionSelection) => {
+			sessionSelection = selection;
+		});
+		const modal = createModal('', {
+			getTranslationSelection: () => sessionSelection,
+			setTranslationSelection,
+		});
+
+		modal['searchInput'].value = 'grace';
+		modal.setTranslationSelection('KJV');
+		await settle();
+		expect(modal['translationSelection']).toBe('KJV');
+		expect(sessionSelection).toBe('KJV');
+
+		modal['handleClear']();
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(sessionSelection).toBe('Auto');
+		expect(setTranslationSelection).toHaveBeenLastCalledWith('Auto');
+
+		modal['searchInput'].value = 'grace';
+		modal.setTranslationSelection('RST');
+		await settle();
+		expect(modal['translationSelection']).toBe('RST');
+
+		modal['handleSearch']('');
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(sessionSelection).toBe('Auto');
+
+		modal['searchInput'].value = 'grace';
+		modal.setTranslationSelection('KJV');
+		await settle();
+		modal['handleSearch']('   ');
+		expect(modal['translationSelection']).toBe('Auto');
+		expect(sessionSelection).toBe('Auto');
+		modal.onClose();
+	});
+
+	it('keeps manual translation selection when search input is empty', () => {
+		let sessionSelection: 'Auto' | 'KJV' | 'RST' = 'Auto';
+		const setTranslationSelection = vi.fn((selection: typeof sessionSelection) => {
+			sessionSelection = selection;
+		});
+		const modal = createModal('', {
+			getTranslationSelection: () => sessionSelection,
+			setTranslationSelection,
+		});
+
+		modal.setTranslationSelection('RST');
+		expect(modal['translationSelection']).toBe('RST');
+		expect(sessionSelection).toBe('RST');
+		expect(setTranslationSelection).toHaveBeenCalledWith('RST');
+		expect(searchMock).not.toHaveBeenCalled();
+		modal.onClose();
+	});
 });
 
 describe('modal search timing', () => {
