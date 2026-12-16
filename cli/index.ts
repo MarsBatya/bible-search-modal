@@ -5,25 +5,26 @@
  * Supports:
  * - Address lookup (single verse, verse ranges, full chapters)
  * - Keyword search with AND logic across multiple words
- * - KJV <-> RST parallel verse alignment with Synodal versification mapping (Psalms, Job, Song of Solomon)
+ * - KJV <-> RST parallel verse alignment with Synodal versification mapping
  * - Human-readable formatted text or structured JSON output (--json)
  * - Interactive REPL mode (-i / --interactive)
  */
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import readline from 'readline';
 import initSqlJs from 'sql.js';
 
 import {
 	Verse,
 	DatabaseInstance,
-	convertVersification,
+	getParallelVerses,
 	parseReference,
 	splitKeywords,
 	detectLanguage,
 	stripMarkup,
+	getHighlightSegments,
 	highlightKeywords,
 	getVerse,
 	getVerseRange,
@@ -192,6 +193,22 @@ export interface DatabasePair {
 	rst: DatabaseInstance;
 }
 
+export type AvailableDatabases = Partial<DatabasePair>;
+
+export async function loadAvailableDatabases(customDbDir?: string): Promise<AvailableDatabases> {
+	const dir = resolveDbDir(customDbDir);
+	const hasKjv = findDatabaseFile(dir, 'KJV+') !== null;
+	const hasRst = findDatabaseFile(dir, 'RST+') !== null;
+	const [kjv, rst] = await Promise.all([
+		hasKjv ? loadDatabase(dir, 'KJV') : Promise.resolve(undefined),
+		hasRst ? loadDatabase(dir, 'RST') : Promise.resolve(undefined),
+	]);
+	if (!kjv && !rst) {
+		throw new Error(`No Bible databases found in ${dir}`);
+	}
+	return { kjv, rst };
+}
+
 export async function loadDatabasePair(customDbDir?: string): Promise<DatabasePair> {
 	const dir = resolveDbDir(customDbDir);
 	const [kjv, rst] = await Promise.all([
@@ -199,22 +216,6 @@ export async function loadDatabasePair(customDbDir?: string): Promise<DatabasePa
 		loadDatabase(dir, 'RST'),
 	]);
 	return { kjv, rst };
-}
-
-function getParallelVerse(verse: Verse, targetDb: DatabaseInstance): Verse | null {
-	const mapped = convertVersification(
-		verse.book_number,
-		verse.chapter,
-		verse.verse,
-		verse.translation === 'RST',
-		targetDb.russianNumbering
-	);
-
-	if (!mapped) {
-		return null;
-	}
-
-	return getVerse(targetDb, verse.book_number, mapped.chapter, mapped.verse);
 }
 
 function formatVerseOutput(
@@ -256,7 +257,7 @@ function formatVerseOutput(
 }
 
 export function executeQuery(
-	databases: DatabasePair,
+	databases: AvailableDatabases,
 	query: string,
 	options: Partial<CliOptions> = {}
 ): CliSearchResult {
@@ -270,15 +271,23 @@ export function executeQuery(
 	const limit = options.limit && options.limit > 0 ? options.limit : 20;
 
 	// Detect or select source translation
-	let sourceTranslation: 'KJV' | 'RST';
-	if (options.translation) {
-		sourceTranslation = options.translation;
-	} else {
-		sourceTranslation = detectLanguage(trimmedQuery);
+	let sourceTranslation: 'KJV' | 'RST' = options.translation ?? detectLanguage(trimmedQuery);
+	let sourceDb = sourceTranslation === 'KJV' ? databases.kjv : databases.rst;
+
+	if (!sourceDb?.isLoaded) {
+		if (options.translation) {
+			throw new Error(`Database file for ${options.translation} is not loaded.`);
+		}
+		const fallback = sourceTranslation === 'KJV' ? databases.rst : databases.kjv;
+		if (!fallback?.isLoaded) {
+			throw new Error('No Bible databases loaded.');
+		}
+		sourceDb = fallback;
+		sourceTranslation = fallback.translation;
 	}
 
-	const sourceDb = sourceTranslation === 'KJV' ? databases.kjv : databases.rst;
 	const targetDb = sourceTranslation === 'KJV' ? databases.rst : databases.kjv;
+	const canShowParallel = showParallel && !!targetDb?.isLoaded;
 
 	const parsed = parseReference(trimmedQuery);
 	const isAddress = parsed !== null && parsed.book_number !== null;
@@ -306,19 +315,18 @@ export function executeQuery(
 	}
 
 	// Pair each verse with its parallel counterpart
-	const formattedVerses: FormattedVerseOutput[] = sourceVerses.map((verse) => {
-		let parallelVerse: Verse | null = null;
-		if (showParallel) {
-			parallelVerse = getParallelVerse(verse, targetDb);
-		}
-		return formatVerseOutput(verse, parallelVerse, isRaw);
-	});
+	const counterparts = canShowParallel && targetDb
+		? getParallelVerses(sourceVerses, sourceDb, targetDb)
+		: [];
+	const formattedVerses = sourceVerses.map((verse, index) =>
+		formatVerseOutput(verse, counterparts[index] ?? null, isRaw)
+	);
 
 	return {
 		query: trimmedQuery,
 		type: isAddress ? 'address' : 'keyword',
 		sourceTranslation,
-		targetTranslation: showParallel ? targetDb.translation : null,
+		targetTranslation: canShowParallel && targetDb ? targetDb.translation : null,
 		totalResults: formattedVerses.length,
 		verses: formattedVerses,
 	};
@@ -413,13 +421,13 @@ export function renderHumanReadable(
 }
 
 function highlightWithAnsi(text: string, keywords: string[]): string {
-	let res = text;
-	for (const kw of keywords) {
-		const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-		const reg = new RegExp(`(${escaped})`, 'gi');
-		res = res.replace(reg, `${colors.yellow}${colors.bold}$1${colors.reset}`);
-	}
-	return res;
+	return getHighlightSegments(text, keywords)
+		.map((segment) =>
+			segment.highlighted
+				? `${colors.yellow}${colors.bold}${segment.text}${colors.reset}`
+				: segment.text
+		)
+		.join('');
 }
 
 // --- CLI Argument Parsing ---
@@ -503,7 +511,7 @@ EXAMPLES:
   bible-cli "John 3:16"
   bible-cli "Ин 3:16"
 
-  # Versification mapping (Psalms, Job, Song of Solomon)
+  # Versification mapping
   bible-cli "Ps 23:1"          # Maps KJV Psalm 23:1 -> RST Psalm 22:1
   bible-cli "Пс 50:3"          # Maps RST Psalm 50:3 -> KJV Psalm 51:1
 
@@ -542,7 +550,7 @@ OPTIONS:
 // --- Interactive REPL ---
 
 export async function startInteractive(
-	databases: DatabasePair,
+	databases: AvailableDatabases,
 	initialOptions: CliOptions
 ): Promise<void> {
 	console.log(
@@ -692,9 +700,9 @@ export async function main(): Promise<void> {
 	}
 
 	// Load SQLite databases
-	let databases: DatabasePair;
+	let databases: AvailableDatabases;
 	try {
-		databases = await loadDatabasePair(options.dbDir);
+		databases = await loadAvailableDatabases(options.dbDir);
 	} catch (err) {
 		console.error(
 			colorize(colors.red, `Failed to load Bible databases: ${(err as Error).message}`, options.color)
@@ -724,18 +732,25 @@ export async function main(): Promise<void> {
 	}
 }
 
-// Run directly when executed
-if (typeof process !== 'undefined' && process.argv && process.argv[1]) {
-	const currentFile = path.resolve(process.argv[1]);
-	if (
-		currentFile.endsWith('cli/index.ts') ||
-		currentFile.endsWith('cli/index.mjs') ||
-		currentFile.endsWith('cli/index.js') ||
-		currentFile.endsWith('cli/bible-cli')
-	) {
-		main().catch((err) => {
-			console.error('Fatal:', err);
-			process.exit(1);
-		});
+function normalizeExecPath(filePath: string): string {
+	const resolved = path.resolve(filePath);
+	try {
+		return fs.realpathSync(resolved);
+	} catch {
+		return resolved;
 	}
+}
+
+export function isDirectExecution(argv1: string | undefined, moduleUrl: string): boolean {
+	if (!argv1) return false;
+	const scriptPath = fileURLToPath(moduleUrl);
+	return pathToFileURL(normalizeExecPath(argv1)).href === pathToFileURL(normalizeExecPath(scriptPath)).href;
+}
+
+// Run directly when executed
+if (typeof process !== 'undefined' && process.argv && isDirectExecution(process.argv[1], import.meta.url)) {
+	main().catch((err) => {
+		console.error('Fatal:', err);
+		process.exit(1);
+	});
 }

@@ -3,7 +3,7 @@
 // cli/index.ts
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import readline from "readline";
 import initSqlJs from "sql.js";
 
@@ -128,7 +128,78 @@ function groupOffset(westernCounts, synodalCounts, group) {
   const synodalSum = group.synodal.reduce((sum, c) => sum + (synodalCounts[c - 1] ?? 0), 0);
   return synodalSum - westernSum;
 }
+var EDITION_SHIFTS = {
+  30: {
+    // Leviticus
+    chapters: [[14, 57, 56]],
+    runs: [[14, 55, 14, 55, 1], [14, 56, 14, 55, 2]]
+  },
+  40: {
+    // Numbers
+    chapters: [[12, 16, 15], [13, 33, 34], [29, 40, 39], [30, 16, 17]],
+    runs: [[12, 16, 13, 1, 1], [13, 1, 13, 2, 33], [29, 40, 30, 1, 1], [30, 1, 30, 2, 16]]
+  },
+  60: {
+    // Joshua
+    chapters: [[5, 15, 16], [6, 27, 26]],
+    runs: [[6, 1, 5, 16, 1], [6, 2, 6, 1, 26]]
+  },
+  90: {
+    // 1 Samuel
+    chapters: [[20, 42, 43], [23, 29, 28], [24, 22, 23]],
+    runs: [[20, 42, 20, 42, 1], [20, 42, 20, 43, 1], [23, 29, 24, 1, 1], [24, 1, 24, 2, 22]]
+  },
+  250: {
+    // Ecclesiastes
+    chapters: [[4, 16, 17], [5, 20, 19]],
+    runs: [[5, 1, 4, 17, 1], [5, 2, 5, 1, 19]]
+  },
+  290: {
+    // Isaiah
+    chapters: [[3, 26, 25]],
+    runs: [[3, 19, 3, 19, 1], [3, 20, 3, 19, 7]]
+  },
+  340: {
+    // Daniel
+    chapters: [[3, 30, 33], [4, 37, 34]],
+    runs: [[4, 1, 3, 31, 3], [4, 4, 4, 1, 34]]
+  },
+  350: {
+    // Hosea
+    chapters: [[13, 16, 15], [14, 9, 10]],
+    runs: [[13, 16, 14, 1, 1], [14, 1, 14, 2, 9]]
+  },
+  390: {
+    // Jonah
+    chapters: [[1, 17, 16], [2, 10, 11]],
+    runs: [[1, 17, 2, 1, 1], [2, 1, 2, 2, 10]]
+  },
+  510: {
+    // Acts
+    chapters: [[19, 41, 40]],
+    runs: [[19, 40, 19, 40, 1], [19, 41, 19, 40, 1]]
+  },
+  520: {
+    // Romans: the doxology appears at the end of chapter 14 in RST.
+    chapters: [[14, 23, 26], [16, 27, 24]],
+    runs: [[16, 25, 14, 24, 3]]
+  },
+  540: {
+    // 2 Corinthians
+    chapters: [[11, 33, 32], [13, 14, 13]],
+    runs: [[11, 32, 11, 32, 1], [11, 33, 11, 32, 1], [13, 12, 13, 12, 1], [13, 13, 13, 12, 2]]
+  },
+  710: {
+    // 3 John
+    chapters: [[1, 14, 15]],
+    runs: [[1, 14, 1, 14, 1], [1, 14, 1, 15, 1]]
+  }
+};
 function convertVersification(bookNumber, chapter, verse, fromRussianNumbering, toRussianNumbering) {
+  const shift = EDITION_SHIFTS[bookNumber];
+  if (fromRussianNumbering === void 0 || toRussianNumbering === void 0) {
+    return WESTERN_VERSE_COUNTS[bookNumber] || shift?.chapters.some(([c]) => c === chapter) ? null : { chapter, verse };
+  }
   if (fromRussianNumbering === toRussianNumbering) {
     return { chapter, verse };
   }
@@ -144,6 +215,13 @@ function convertVersification(bookNumber, chapter, verse, fromRussianNumbering, 
   const westernCounts = WESTERN_VERSE_COUNTS[bookNumber];
   const synodalCounts = SYNODAL_VERSE_COUNTS[bookNumber];
   if (!westernCounts || !synodalCounts) {
+    if (shift) {
+      for (const [wc, wv, sc, sv, length] of shift.runs) {
+        const offset2 = verse - (fromRussianNumbering ? sv : wv);
+        if (chapter !== (fromRussianNumbering ? sc : wc) || offset2 < 0 || offset2 >= length) continue;
+        return fromRussianNumbering ? { chapter: wc, verse: wv + offset2 } : { chapter: sc, verse: sv + offset2 };
+      }
+    }
     return { chapter, verse };
   }
   const group = resolveChapterGroup(bookNumber, chapter, fromRussianNumbering);
@@ -226,7 +304,7 @@ var BIBLE_BOOKS = [
   { book_number: 730, short_name: "Rev", long_name: "Revelation", abbreviations: ["rev", "revelation", "\u043E\u0442\u043A\u0440", "\u043E\u0442\u043A\u0440\u043E\u0432\u0435\u043D\u0438\u0435"] }
 ];
 var CYRILLIC_PATTERN = /[а-яёА-ЯЁ]/;
-var REFERENCE_PATTERN = /^((?:\d+(?:-[а-яёА-ЯЁa-zA-Z]+)?\s*)?[а-яёА-ЯЁa-zA-Z][а-яёА-ЯЁa-zA-Z0-9\s.-]*?)\s+(\d+)(?:[: ](\d+(?:-\d+)?)?)?$/;
+var REFERENCE_PATTERN = /^((?:[1-4](?:-[а-яёА-ЯЁa-zA-Z]+)?\s*)?[а-яёА-ЯЁa-zA-Z][а-яёА-ЯЁa-zA-Z\s.-]*?)\s+(\d+)(?:(?:\s*:\s*|\s+)(\d+(?:-\d+)?))?$/;
 
 // src/utils/language.ts
 function detectLanguage(text) {
@@ -268,31 +346,6 @@ function levenshteinDistance(str1, str2) {
   }
   return matrix[len1]?.[len2] ?? 0;
 }
-function isPrefix(str1, str2) {
-  return str2.toLowerCase().startsWith(str1.toLowerCase());
-}
-function findBestMatch(input, candidates) {
-  if (candidates.length === 0) return null;
-  const inputLower = input.toLowerCase().trim();
-  const exactMatch = candidates.find((c) => c.toLowerCase() === inputLower);
-  if (exactMatch) return exactMatch;
-  const prefixMatches = candidates.filter((c) => isPrefix(inputLower, c));
-  if (prefixMatches.length > 0) {
-    return prefixMatches.reduce((a, b) => a.length < b.length ? a : b);
-  }
-  let bestMatch = null;
-  let minDistance = Infinity;
-  for (const candidate of candidates) {
-    const distance = levenshteinDistance(inputLower, candidate.toLowerCase());
-    if (distance < minDistance) {
-      minDistance = distance;
-      bestMatch = candidate;
-    }
-  }
-  if (!bestMatch) return null;
-  const maxAllowedDistance = Math.min(3, Math.max(1, Math.floor(inputLower.length / 2)));
-  return minDistance <= maxAllowedDistance && minDistance < inputLower.length ? bestMatch : null;
-}
 
 // src/search/parser.ts
 var LATIN_BOOK_ENTRIES = [];
@@ -308,13 +361,11 @@ for (const book of BIBLE_BOOKS) {
     }
   }
 }
-var LATIN_CANDIDATE_NAMES = Array.from(new Set(LATIN_BOOK_ENTRIES.map((e) => e.name)));
-var CYRILLIC_CANDIDATE_NAMES = Array.from(new Set(CYRILLIC_BOOK_ENTRIES.map((e) => e.name)));
 function parseReference(input) {
   if (!input || typeof input !== "string") {
     return null;
   }
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(/\s+/g, " ").replace(/\s*[-–—]\s*(?=\d)/g, "-");
   if (trimmed.length === 0) {
     return null;
   }
@@ -367,26 +418,39 @@ function parseReference(input) {
 function findBookNumber(bookName) {
   const cleaned = bookName.trim().replace(/\.+$/, "").toLowerCase();
   if (!cleaned) return null;
+  const ordinalSpace = /^([1-4]) +(?=[a-zа-яё])/;
+  const compact = cleaned.replace(ordinalSpace, "$1");
+  const ordinalMatches = /* @__PURE__ */ new Set();
   for (const book of BIBLE_BOOKS) {
-    if (book.short_name.toLowerCase() === cleaned || book.long_name.toLowerCase() === cleaned) {
-      return book.book_number;
-    }
-    for (const abbr of book.abbreviations) {
-      const cleanAbbr = abbr.trim().replace(/\.+$/, "").toLowerCase();
-      if (cleanAbbr === cleaned) {
-        return book.book_number;
-      }
+    for (const alias of [book.short_name, book.long_name, ...book.abbreviations]) {
+      const name = alias.trim().replace(/\.+$/, "").toLowerCase();
+      if (name === cleaned) return book.book_number;
+      if (name.replace(ordinalSpace, "$1") === compact) ordinalMatches.add(book.book_number);
     }
   }
+  if (ordinalMatches.size) return ordinalMatches.size === 1 ? [...ordinalMatches][0] : null;
   const isCyrillic = /[а-яёА-ЯЁ]/.test(cleaned);
-  const candidates = isCyrillic ? CYRILLIC_CANDIDATE_NAMES : LATIN_CANDIDATE_NAMES;
   const entries = isCyrillic ? CYRILLIC_BOOK_ENTRIES : LATIN_BOOK_ENTRIES;
-  const match = findBestMatch(cleaned, candidates);
-  if (!match) {
-    return null;
+  const ordinal = cleaned.match(/^\d/)?.[0];
+  const sameOrdinal = entries.filter(({ name }) => name.match(/^\d/)?.[0] === ordinal);
+  const prefixes = new Set(sameOrdinal.filter(({ name }) => name.toLowerCase().startsWith(cleaned)).map(({ book_number }) => book_number));
+  if (prefixes.size) return prefixes.size === 1 ? [...prefixes][0] : null;
+  const letters = cleaned.replace(/[^а-яёa-z]/g, "").length;
+  if (letters < 5) return null;
+  const limit = letters >= 9 ? 2 : 1;
+  let best = limit + 1;
+  let winner = null;
+  for (const { name, book_number } of sameOrdinal) {
+    if (Math.abs(cleaned.length - name.length) > limit) continue;
+    const distance = levenshteinDistance(cleaned, name.toLowerCase());
+    if (distance < best) {
+      best = distance;
+      winner = book_number;
+    } else if (distance === best && winner !== book_number) {
+      winner = null;
+    }
   }
-  const entry = entries.find((e) => e.name.toLowerCase() === match.toLowerCase());
-  return entry?.book_number ?? null;
+  return winner;
 }
 function getBookName(bookNumber) {
   const book = BIBLE_BOOKS.find((b) => b.book_number === bookNumber);
@@ -428,32 +492,61 @@ function stripMarkup(text) {
   if (!text) return "";
   return text.replace(/<pb\s*\/>/gi, "").replace(/<[Ss]>[^<]*<\/[Ss]>/g, "").replace(/<i>(.*?)<\/i>/gi, "$1").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
 }
-function highlightKeywords(text, keywords) {
-  if (!text || keywords.length === 0) return text || "";
-  const uniqueKeywords = Array.from(new Set(keywords.map((k) => k.toLowerCase())));
-  const sortedKeywords = uniqueKeywords.sort((a, b) => b.length - a.length);
-  let result = text;
-  const highlightMap = {};
-  let placeholderIndex = 0;
-  const PLACEHOLDER_START = "\uE000";
-  const PLACEHOLDER_END = "\uE001";
-  sortedKeywords.forEach((keyword) => {
-    try {
-      const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(escapedKeyword, "gi");
-      result = result.replace(regex, (match) => {
-        const placeholder = `${PLACEHOLDER_START}${placeholderIndex++}${PLACEHOLDER_END}`;
-        highlightMap[placeholder] = `**${match}**`;
-        return placeholder;
-      });
-    } catch (error) {
-      console.warn(`Failed to highlight keyword "${keyword}":`, error);
+function getHighlightSegments(text, keywords) {
+  if (!text) return [];
+  const uniqueKeywords = Array.from(
+    new Set(keywords.map((k) => k.toLowerCase()).filter((k) => k.length > 0))
+  ).sort((a, b) => b.length - a.length);
+  if (uniqueKeywords.length === 0) {
+    return [{ text, highlighted: false }];
+  }
+  const claimed = new Uint8Array(text.length);
+  const spans = [];
+  for (const keyword of uniqueKeywords) {
+    const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escapedKeyword, "gi");
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (end === start) {
+        regex.lastIndex++;
+        continue;
+      }
+      let overlaps = false;
+      for (let idx = start; idx < end; idx++) {
+        if (claimed[idx]) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        claimed.fill(1, start, end);
+        spans.push([start, end]);
+      }
     }
-  });
-  Object.entries(highlightMap).forEach(([placeholder, highlighted]) => {
-    result = result.split(placeholder).join(highlighted);
-  });
-  return result;
+  }
+  if (spans.length === 0) {
+    return [{ text, highlighted: false }];
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const segments = [];
+  let cursor = 0;
+  for (const [start, end] of spans) {
+    if (start > cursor) {
+      segments.push({ text: text.slice(cursor, start), highlighted: false });
+    }
+    segments.push({ text: text.slice(start, end), highlighted: true });
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), highlighted: false });
+  }
+  return segments;
+}
+function highlightKeywords(text, keywords) {
+  if (!text) return "";
+  return getHighlightSegments(text, keywords).map((segment) => segment.highlighted ? `**${segment.text}**` : segment.text).join("");
 }
 
 // src/database/corpus.ts
@@ -523,15 +616,13 @@ function getRussianNumbering(db) {
   let stmt;
   try {
     stmt = db.prepare(`SELECT value FROM info WHERE name = 'russian_numbering'`);
-    let result = false;
-    if (stmt.step()) {
-      const row = stmt.getAsObject();
-      result = row.value === "true";
-    }
-    return result;
-  } catch (error) {
-    console.error("Error reading russian_numbering flag:", error);
-    return false;
+    if (!stmt.step()) return void 0;
+    const value = String(stmt.get()[0]).trim().toLowerCase();
+    if (value === "true" || value === "1") return true;
+    if (value === "false" || value === "0") return false;
+    return void 0;
+  } catch {
+    return void 0;
   } finally {
     if (stmt) stmt.free();
   }
@@ -628,6 +719,32 @@ function searchVersesKeyword(dbInstance, keywords, limit = KEYWORD_SEARCH_LIMIT,
     return [];
   }
 }
+function createVerseLookup(dbInstance) {
+  if (!dbInstance.isLoaded) {
+    throw new Error("Database not loaded");
+  }
+  const stmt = dbInstance.db.prepare(
+    `${VERSE_SELECT} WHERE v.book_number = ? AND v.chapter = ? AND v.verse = ?`
+  );
+  let freed = false;
+  return {
+    get(bookNumber, chapter, verse) {
+      if (freed) throw new Error("Verse lookup already freed");
+      stmt.bind([bookNumber, chapter, verse]);
+      let result;
+      if (stmt.step()) {
+        result = mapRowToVerse(stmt.getAsObject(), dbInstance.translation);
+      }
+      stmt.reset();
+      return result;
+    },
+    free() {
+      if (freed) return;
+      freed = true;
+      stmt.free();
+    }
+  };
+}
 
 // src/search/engine.ts
 var SearchCache = class {
@@ -652,6 +769,46 @@ var SearchCache = class {
   }
 };
 var searchCache = new SearchCache();
+var layoutCache = /* @__PURE__ */ new WeakMap();
+function matchesEdition(db, book) {
+  const shift = EDITION_SHIFTS[book];
+  if (!shift) return true;
+  if (db.russianNumbering === void 0) return false;
+  const cache = layoutCache.get(db) ?? /* @__PURE__ */ new Map();
+  const known = cache.get(book);
+  if (known !== void 0) return known;
+  const stmt = db.db.prepare(`
+		SELECT count(*), min(verse), max(verse) FROM verses WHERE book_number = ? AND chapter = ?
+	`);
+  try {
+    const matches = shift.chapters.every(([chapter, western, synodal]) => {
+      const expected = db.russianNumbering ? synodal : western;
+      stmt.bind([book, chapter]);
+      if (!stmt.step()) return false;
+      const [count, first, last] = stmt.get();
+      stmt.reset();
+      return count === expected && first === 1 && last === expected;
+    });
+    cache.set(book, matches);
+    layoutCache.set(db, cache);
+    return matches;
+  } finally {
+    stmt.free();
+  }
+}
+function getParallelVerses(verses, source, target) {
+  const lookup = createVerseLookup(target);
+  try {
+    return verses.map(({ book_number: book, chapter, verse }) => {
+      const mapped = convertVersification(book, chapter, verse, source.russianNumbering, target.russianNumbering);
+      if (!mapped) return void 0;
+      if (source.russianNumbering !== target.russianNumbering && EDITION_SHIFTS[book]?.chapters.some(([c]) => c === chapter) && (!matchesEdition(source, book) || !matchesEdition(target, book))) return void 0;
+      return lookup.get(book, mapped.chapter, mapped.verse);
+    });
+  } finally {
+    lookup.free();
+  }
+}
 
 // src/utils/book-mappings.ts
 var BOOK_MAPPINGS = {
@@ -881,6 +1038,19 @@ async function loadDatabase(dbDir, translation) {
     russianNumbering: getRussianNumbering(db)
   };
 }
+async function loadAvailableDatabases(customDbDir) {
+  const dir = resolveDbDir(customDbDir);
+  const hasKjv = findDatabaseFile(dir, "KJV+") !== null;
+  const hasRst = findDatabaseFile(dir, "RST+") !== null;
+  const [kjv, rst] = await Promise.all([
+    hasKjv ? loadDatabase(dir, "KJV") : Promise.resolve(void 0),
+    hasRst ? loadDatabase(dir, "RST") : Promise.resolve(void 0)
+  ]);
+  if (!kjv && !rst) {
+    throw new Error(`No Bible databases found in ${dir}`);
+  }
+  return { kjv, rst };
+}
 async function loadDatabasePair(customDbDir) {
   const dir = resolveDbDir(customDbDir);
   const [kjv, rst] = await Promise.all([
@@ -888,19 +1058,6 @@ async function loadDatabasePair(customDbDir) {
     loadDatabase(dir, "RST")
   ]);
   return { kjv, rst };
-}
-function getParallelVerse(verse, targetDb) {
-  const mapped = convertVersification(
-    verse.book_number,
-    verse.chapter,
-    verse.verse,
-    verse.translation === "RST",
-    targetDb.russianNumbering
-  );
-  if (!mapped) {
-    return null;
-  }
-  return getVerse(targetDb, verse.book_number, mapped.chapter, mapped.verse);
 }
 function formatVerseOutput(verse, parallelVerse, includeRaw) {
   const cleanText = stripMarkup(verse.text);
@@ -941,14 +1098,21 @@ function executeQuery(databases, query, options = {}) {
   const showParallel = options.parallel ?? true;
   const isRaw = options.raw ?? false;
   const limit = options.limit && options.limit > 0 ? options.limit : 20;
-  let sourceTranslation;
-  if (options.translation) {
-    sourceTranslation = options.translation;
-  } else {
-    sourceTranslation = detectLanguage(trimmedQuery);
+  let sourceTranslation = options.translation ?? detectLanguage(trimmedQuery);
+  let sourceDb = sourceTranslation === "KJV" ? databases.kjv : databases.rst;
+  if (!sourceDb?.isLoaded) {
+    if (options.translation) {
+      throw new Error(`Database file for ${options.translation} is not loaded.`);
+    }
+    const fallback = sourceTranslation === "KJV" ? databases.rst : databases.kjv;
+    if (!fallback?.isLoaded) {
+      throw new Error("No Bible databases loaded.");
+    }
+    sourceDb = fallback;
+    sourceTranslation = fallback.translation;
   }
-  const sourceDb = sourceTranslation === "KJV" ? databases.kjv : databases.rst;
   const targetDb = sourceTranslation === "KJV" ? databases.rst : databases.kjv;
+  const canShowParallel = showParallel && !!targetDb?.isLoaded;
   const parsed = parseReference(trimmedQuery);
   const isAddress = parsed !== null && parsed.book_number !== null;
   let sourceVerses = [];
@@ -971,18 +1135,15 @@ function executeQuery(databases, query, options = {}) {
     const keywords = splitKeywords(trimmedQuery);
     sourceVerses = searchVersesKeyword(sourceDb, keywords, limit);
   }
-  const formattedVerses = sourceVerses.map((verse) => {
-    let parallelVerse = null;
-    if (showParallel) {
-      parallelVerse = getParallelVerse(verse, targetDb);
-    }
-    return formatVerseOutput(verse, parallelVerse, isRaw);
-  });
+  const counterparts = canShowParallel && targetDb ? getParallelVerses(sourceVerses, sourceDb, targetDb) : [];
+  const formattedVerses = sourceVerses.map(
+    (verse, index) => formatVerseOutput(verse, counterparts[index] ?? null, isRaw)
+  );
   return {
     query: trimmedQuery,
     type: isAddress ? "address" : "keyword",
     sourceTranslation,
-    targetTranslation: showParallel ? targetDb.translation : null,
+    targetTranslation: canShowParallel && targetDb ? targetDb.translation : null,
     totalResults: formattedVerses.length,
     verses: formattedVerses
   };
@@ -1055,13 +1216,9 @@ function renderHumanReadable(result, keywords, colorEnabled) {
   return lines.join("\n");
 }
 function highlightWithAnsi(text, keywords) {
-  let res = text;
-  for (const kw of keywords) {
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const reg = new RegExp(`(${escaped})`, "gi");
-    res = res.replace(reg, `${colors.yellow}${colors.bold}$1${colors.reset}`);
-  }
-  return res;
+  return getHighlightSegments(text, keywords).map(
+    (segment) => segment.highlighted ? `${colors.yellow}${colors.bold}${segment.text}${colors.reset}` : segment.text
+  ).join("");
 }
 function parseArgs(args) {
   const options = {
@@ -1137,7 +1294,7 @@ EXAMPLES:
   bible-cli "John 3:16"
   bible-cli "\u0418\u043D 3:16"
 
-  # Versification mapping (Psalms, Job, Song of Solomon)
+  # Versification mapping
   bible-cli "Ps 23:1"          # Maps KJV Psalm 23:1 -> RST Psalm 22:1
   bible-cli "\u041F\u0441 50:3"          # Maps RST Psalm 50:3 -> KJV Psalm 51:1
 
@@ -1298,7 +1455,7 @@ async function main() {
   }
   let databases;
   try {
-    databases = await loadDatabasePair(options.dbDir);
+    databases = await loadAvailableDatabases(options.dbDir);
   } catch (err) {
     console.error(
       colorize(colors.red, `Failed to load Bible databases: ${err.message}`, options.color)
@@ -1323,17 +1480,29 @@ async function main() {
     process.exit(1);
   }
 }
-if (typeof process !== "undefined" && process.argv && process.argv[1]) {
-  const currentFile = path.resolve(process.argv[1]);
-  if (currentFile.endsWith("cli/index.ts") || currentFile.endsWith("cli/index.mjs") || currentFile.endsWith("cli/index.js") || currentFile.endsWith("cli/bible-cli")) {
-    main().catch((err) => {
-      console.error("Fatal:", err);
-      process.exit(1);
-    });
+function normalizeExecPath(filePath) {
+  const resolved = path.resolve(filePath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
   }
+}
+function isDirectExecution(argv1, moduleUrl) {
+  if (!argv1) return false;
+  const scriptPath = fileURLToPath(moduleUrl);
+  return pathToFileURL(normalizeExecPath(argv1)).href === pathToFileURL(normalizeExecPath(scriptPath)).href;
+}
+if (typeof process !== "undefined" && process.argv && isDirectExecution(process.argv[1], import.meta.url)) {
+  main().catch((err) => {
+    console.error("Fatal:", err);
+    process.exit(1);
+  });
 }
 export {
   executeQuery,
+  isDirectExecution,
+  loadAvailableDatabases,
   loadDatabase,
   loadDatabasePair,
   main,

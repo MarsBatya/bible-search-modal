@@ -5,6 +5,7 @@ import {
 	loadDatabasePair,
 	DatabasePair,
 	renderHumanReadable,
+	isDirectExecution,
 } from '../cli';
 
 describe('Bible CLI', () => {
@@ -41,6 +42,13 @@ describe('Bible CLI', () => {
 	});
 
 	describe('Query Execution', () => {
+		it('shares plugin parsing and edition-aware mapping in both directions', () => {
+			expect(executeQuery(databases, 'John 3  16').verses).toHaveLength(1);
+			expect(executeQuery(databases, 'love 1').type).toBe('keyword');
+			expect(executeQuery(databases, 'Jonah 2:1').verses[0]?.parallel).toMatchObject({ chapter: 2, verse: 2 });
+			expect(executeQuery(databases, 'Ион 2:2').verses[0]?.parallel).toMatchObject({ chapter: 2, verse: 1 });
+		});
+
 		it('should look up John 3:16 with RST parallel verse', () => {
 			const result = executeQuery(databases, 'John 3:16');
 			expect(result.type).toBe('address');
@@ -133,6 +141,34 @@ describe('Bible CLI', () => {
 			expect(rendered).toContain('John 3:16');
 			expect(rendered).toContain('For God so loved the world');
 			expect(rendered).toContain('Ибо так возлюбил Бог мир');
+		});
+
+		it('supports single-database execution and safe ANSI highlighting', () => {
+			const single = executeQuery({ kjv: databases.kjv }, 'John 3:16', { parallel: false });
+			expect(single.verses).toHaveLength(1);
+			expect(single.targetTranslation).toBeNull();
+
+			const singleFallback = executeQuery({ kjv: databases.kjv }, 'Ин 3:16', { parallel: true });
+			expect(singleFallback.sourceTranslation).toBe('KJV');
+			expect(singleFallback.targetTranslation).toBeNull();
+			expect(singleFallback.verses[0]?.parallel).toBeNull();
+
+			const res = executeQuery(databases, 'John 3:16');
+			const rendered = renderHumanReadable(
+				{ ...res, type: 'keyword' },
+				['world', '33', 'm'],
+				true
+			);
+			expect(rendered).not.toContain('\x1b[\x1b[');
+		});
+
+		it('detects direct execution via normalized file URLs', () => {
+			expect(isDirectExecution('cli/index.ts', import.meta.url)).toBe(false);
+			expect(isDirectExecution(undefined, import.meta.url)).toBe(false);
+			expect(isDirectExecution(process.argv[1], import.meta.url)).toBe(false);
+			const cliPath = new URL('../cli/index.ts', import.meta.url).pathname;
+			const cliUrl = new URL('../cli/index.ts', import.meta.url).href;
+			expect(isDirectExecution(cliPath, cliUrl)).toBe(true);
 		});
 	});
 });
