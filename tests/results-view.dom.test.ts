@@ -261,4 +261,26 @@ describe('results rendering DOM', () => {
 		expect(root.scrollTop).toBe(342);
 		expect(scrollIntoView).not.toHaveBeenCalled();
 	});
+
+	it('renders literal asterisks and numeric keywords without Markdown or placeholder corruption', () => {
+		const root = container();
+		const literalVerse: Verse = {
+			...verse(1),
+			text: 'Love **0** times and **grace**',
+		};
+		renderResultsList(
+			root,
+			[literalVerse],
+			options({ highlightMatches: true, keywords: ['love', '0'] }),
+			-1
+		);
+
+		const textEl = root.querySelector('.verse-text')!;
+		expect(textEl.textContent).toBe('Love **0** times and **grace**');
+		expect(Array.from(textEl.querySelectorAll('strong')).map((el) => el.textContent)).toEqual([
+			'Love',
+			'0',
+		]);
+		expect(textEl.textContent).not.toMatch(/[\uE000\uE001]/);
+	});
 });

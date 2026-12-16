@@ -44,11 +44,13 @@ export { BOOK_MAPPINGS } from './utils/book-mappings';
 // Formatting & Markup Stripping
 export {
 	stripMarkup,
+	getHighlightSegments,
 	highlightKeywords,
 	formatVerse,
 	getDefaultVerseFormat,
 	getVersePreview,
 } from './utils/formatter';
+export type { HighlightSegment } from './utils/formatter';
 
 // Database Queries
 export {

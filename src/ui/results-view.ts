@@ -1,6 +1,6 @@
 import { setIcon } from 'obsidian';
 import { Verse } from '../types';
-import { stripMarkup, highlightKeywords } from '../utils/formatter';
+import { stripMarkup, getHighlightSegments } from '../utils/formatter';
 import { verseKey } from '../utils/verse-key';
 
 /**
@@ -41,14 +41,11 @@ export interface ResultsViewOptions {
 }
 
 /**
- * Render verse text into an element, expanding **bold** markers (added by
- * highlightKeywords) into <strong> elements, or plain text otherwise.
- * Builds the DOM directly (createEl/appendText) rather than assigning
- * innerHTML - the text always comes from the bundled SQLite databases, but
- * this sidesteps HTML parsing entirely rather than relying on the content
- * being safe.
+ * Render verse text into an element, turning matched keyword spans into
+ * <strong> elements without splitting arbitrary text as Markdown or
+ * assigning innerHTML.
  */
-function renderVerseText(container: HTMLElement, text: string): void {
+function renderVerseText(container: HTMLElement, text: string, keywords?: string[]): void {
 	container.empty();
 
 	if (!text) {
@@ -56,20 +53,16 @@ function renderVerseText(container: HTMLElement, text: string): void {
 		return;
 	}
 
-	if (!text.includes('**')) {
+	if (!keywords || keywords.length === 0) {
 		container.setText(text);
 		return;
 	}
 
-	// Split on **bold** markers, keeping the markers in the result so we
-	// can tell bold segments from plain ones
-	const parts = text.split(/(\*\*[^*]+\*\*)/g);
-	for (const part of parts) {
-		const boldMatch = /^\*\*([^*]+)\*\*$/.exec(part);
-		if (boldMatch) {
-			container.createEl('strong', { text: boldMatch[1] ?? '' });
-		} else if (part) {
-			container.appendText(part);
+	for (const segment of getHighlightSegments(text, keywords)) {
+		if (segment.highlighted) {
+			container.createEl('strong', { text: segment.text });
+		} else if (segment.text) {
+			container.appendText(segment.text);
 		}
 	}
 }
@@ -206,14 +199,13 @@ function renderMainVerse(
 	renderVerseActions(refEl, verse, options);
 
 	// Verse text
-	let text = stripMarkup(verse.text || '');
-
-	if (options.highlightMatches && options.keywords && options.keywords.length > 0) {
-		text = highlightKeywords(text, options.keywords);
-	}
+	const text = stripMarkup(verse.text || '');
+	const keywords = options.highlightMatches && options.keywords && options.keywords.length > 0
+		? options.keywords
+		: undefined;
 
 	const textEl = mainVerseEl.createDiv({ cls: 'verse-text' });
-	renderVerseText(textEl, text);
+	renderVerseText(textEl, text, keywords);
 
 	// Add click handler to main verse - toggles selection in multi-select
 	// mode, otherwise inserts immediately

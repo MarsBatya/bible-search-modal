@@ -9,6 +9,7 @@ import {
 	validateTemplate,
 	formatVerse,
 	formatVerses,
+	getHighlightSegments,
 	highlightKeywords,
 	getDefaultVerseFormat,
 	getVersePreview,
@@ -77,6 +78,10 @@ describe('Formatter Utilities', () => {
 	});
 
 	describe('validateTemplate()', () => {
+		it.each(['', '  ', '\t\n'])('rejects a blank template %j', (template) => {
+			expect(validateTemplate(template).valid).toBe(false);
+		});
+
 		it('should validate template with single variable', () => {
 			const result = validateTemplate('{short_name}');
 			expect(result.valid).toBe(true);
@@ -181,6 +186,17 @@ describe('Formatter Utilities', () => {
 			expect(result).toContain('**Joh 3:16** _KJV_');
 			expect(result).toContain('For God so loved the world');
 		});
+
+		it('preserves literal replacement patterns and template-like substrings in verse text', () => {
+			const specialVerse: Verse = {
+				...testVerse,
+				book_name_short: 'J$1',
+				text: 'Price $& $$ {raw_text} and {verse}',
+			};
+			expect(formatVerse(specialVerse, '{short_name} {text} | {raw_text}')).toBe(
+				'J$1 Price $& $$ {raw_text} and {verse} | Price $& $$ {raw_text} and {verse}'
+			);
+		});
 	});
 
 	describe('formatVerses()', () => {
@@ -193,6 +209,15 @@ describe('Formatter Utilities', () => {
 		it('groups adjacent verses into one range and joins their text', () => {
 			expect(formatVerses([verse(1, 'In the beginning'), verse(2, 'And the earth')], template))
 				.toEqual(['Gen 1:1-2 — In the beginning And the earth']);
+		});
+
+		it('preserves literal replacement sequences when grouping verses', () => {
+			expect(
+				formatVerses(
+					[verse(1, 'First $&'), verse(2, 'Second $1 {raw_text}')],
+					'{short_name} {chapter}:{verse} — {text}'
+				)
+			).toEqual(['Gen 1:1-2 — First $& Second $1 {raw_text}']);
 		});
 
 		it('leaves gaps, chapter changes, books, and translations as separate lines', () => {
@@ -278,6 +303,21 @@ describe('Formatter Utilities', () => {
 			expect(result).toContain('**want**');
 			expect(result).toContain('**light**');
 			expect(result).toContain('**high**');
+		});
+
+		it('does not collide with numeric keywords like "0" alongside word keywords', () => {
+			const segments = getHighlightSegments('Love 0 times and love again', ['love', '0']);
+			expect(segments).toEqual([
+				{ text: 'Love', highlighted: true },
+				{ text: ' ', highlighted: false },
+				{ text: '0', highlighted: true },
+				{ text: ' times and ', highlighted: false },
+				{ text: 'love', highlighted: true },
+				{ text: ' again', highlighted: false },
+			]);
+			const highlighted = highlightKeywords('Love 0 times', ['love', '0']);
+			expect(highlighted).toBe('**Love** **0** times');
+			expect(highlighted).not.toMatch(/[\uE000\uE001]/);
 		});
 	});
 

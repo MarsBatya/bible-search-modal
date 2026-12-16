@@ -42,6 +42,10 @@ export function stripMarkup(text: string | null | undefined): string {
  * Validate format template for valid variables
  */
 export function validateTemplate(template: string): { valid: boolean; error?: string } {
+	if (typeof template !== 'string' || !template.trim()) {
+		return { valid: false, error: 'Verse format cannot be blank.' };
+	}
+
 	const validVariables = [
 		'{short_name}',
 		'{long_name}',
@@ -69,21 +73,28 @@ export function validateTemplate(template: string): { valid: boolean; error?: st
 	return { valid: true };
 }
 
+const TEMPLATE_TOKEN_PATTERN = /\{(short_name|long_name|chapter|verse|translation|text|raw_text)\}/g;
+
+function applyTemplate(template: string, values: Record<string, string>): string {
+	return template.replace(TEMPLATE_TOKEN_PATTERN, (token) => values[token] ?? token);
+}
+
 /**
  * Format verse using template
  */
 export function formatVerse(verse: Verse, template: string): string {
 	const rawText = verse.text || '';
-	let text = stripMarkup(rawText);
+	const text = stripMarkup(rawText);
 
-	return template
-		.replace(/{short_name}/g, verse.book_name_short)
-		.replace(/{long_name}/g, verse.book_name_long)
-		.replace(/{chapter}/g, String(verse.chapter))
-		.replace(/{verse}/g, String(verse.verse))
-		.replace(/{translation}/g, verse.translation)
-		.replace(/{text}/g, text)
-		.replace(/{raw_text}/g, rawText);
+	return applyTemplate(template, {
+		'{short_name}': verse.book_name_short,
+		'{long_name}': verse.book_name_long,
+		'{chapter}': String(verse.chapter),
+		'{verse}': String(verse.verse),
+		'{translation}': verse.translation,
+		'{text}': text,
+		'{raw_text}': rawText,
+	});
 }
 
 /** Format selected verses, combining consecutive verses from one chapter. */
@@ -109,18 +120,91 @@ export function formatVerses(verses: Verse[], template: string, groupAdjacent = 
 			const last = group[group.length - 1]!;
 			const rawText = group.map((verse) => verse.text || '').join(' ');
 			const text = group.map((verse) => stripMarkup(verse.text)).filter(Boolean).join(' ');
-			lines.push(template
-				.replace(/{short_name}/g, first.book_name_short)
-				.replace(/{long_name}/g, first.book_name_long)
-				.replace(/{chapter}/g, String(first.chapter))
-				.replace(/{verse}/g, `${first.verse}-${last.verse}`)
-				.replace(/{translation}/g, first.translation)
-				.replace(/{text}/g, text)
-				.replace(/{raw_text}/g, rawText));
+			lines.push(applyTemplate(template, {
+				'{short_name}': first.book_name_short,
+				'{long_name}': first.book_name_long,
+				'{chapter}': String(first.chapter),
+				'{verse}': `${first.verse}-${last.verse}`,
+				'{translation}': first.translation,
+				'{text}': text,
+				'{raw_text}': rawText,
+			}));
 		}
 		i = end;
 	}
 	return lines;
+}
+
+export interface HighlightSegment {
+	text: string;
+	highlighted: boolean;
+}
+
+/**
+ * Compute non-overlapping highlighted and plain segments over `text` without
+ * placeholder tokens or Markdown delimiters.
+ */
+export function getHighlightSegments(
+	text: string | null | undefined,
+	keywords: string[]
+): HighlightSegment[] {
+	if (!text) return [];
+
+	const uniqueKeywords = Array.from(
+		new Set(keywords.map((k) => k.toLowerCase()).filter((k) => k.length > 0))
+	).sort((a, b) => b.length - a.length);
+
+	if (uniqueKeywords.length === 0) {
+		return [{ text, highlighted: false }];
+	}
+
+	const claimed = new Uint8Array(text.length);
+	const spans: Array<[number, number]> = [];
+
+	for (const keyword of uniqueKeywords) {
+		const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		const regex = new RegExp(escapedKeyword, 'gi');
+		let match: RegExpExecArray | null;
+		while ((match = regex.exec(text)) !== null) {
+			const start = match.index;
+			const end = start + match[0].length;
+			if (end === start) {
+				regex.lastIndex++;
+				continue;
+			}
+			let overlaps = false;
+			for (let idx = start; idx < end; idx++) {
+				if (claimed[idx]) {
+					overlaps = true;
+					break;
+				}
+			}
+			if (!overlaps) {
+				claimed.fill(1, start, end);
+				spans.push([start, end]);
+			}
+		}
+	}
+
+	if (spans.length === 0) {
+		return [{ text, highlighted: false }];
+	}
+
+	spans.sort((a, b) => a[0] - b[0]);
+
+	const segments: HighlightSegment[] = [];
+	let cursor = 0;
+	for (const [start, end] of spans) {
+		if (start > cursor) {
+			segments.push({ text: text.slice(cursor, start), highlighted: false });
+		}
+		segments.push({ text: text.slice(start, end), highlighted: true });
+		cursor = end;
+	}
+	if (cursor < text.length) {
+		segments.push({ text: text.slice(cursor), highlighted: false });
+	}
+	return segments;
 }
 
 /**
@@ -130,61 +214,13 @@ export function formatVerses(verses: Verse[], template: string, groupAdjacent = 
  * Features:
  * - Removes duplicate keywords to prevent double-highlighting
  * - Highlights substring matches (e.g., "или" in "стыдились")
- * - Avoids double-wrapping: doesn't highlight text already wrapped in **...**
+ * - Avoids double-wrapping overlapping matches
  */
 export function highlightKeywords(text: string | null | undefined, keywords: string[]): string {
-	if (!text || keywords.length === 0) return text || '';
-
-	// Remove duplicates (case-insensitive) to prevent highlighting the same keyword twice
-	const uniqueKeywords = Array.from(new Set(keywords.map(k => k.toLowerCase())));
-
-	// Sort keywords by length (longest first) to avoid overlapping replacements
-	const sortedKeywords = uniqueKeywords.sort((a, b) => b.length - a.length);
-
-	let result = text;
-	const highlightMap: Record<string, string> = {};
-	let placeholderIndex = 0;
-
-	// Process each keyword, using placeholders to protect already-highlighted text.
-	//
-	// Placeholders are bookended with Unicode Private Use Area characters
-	// (U+E000 / U+E001) rather than spelled out as a word like "HIGHLIGHT".
-	// A real-word placeholder is exactly the kind of thing a later keyword
-	// can match a substring of - e.g. searching for "light" or "high" would
-	// match inside a literal "__HIGHLIGHT_0__" placeholder itself, silently
-	// corrupting it before the second pass gets a chance to resolve it back
-	// to "**light**"/"**high**" (this was a real, reproduced bug: it only
-	// showed up for English/Latin queries because Cyrillic keywords can
-	// never match Latin letters in a placeholder). PUA characters can't
-	// appear in real Bible text or be typed as a search keyword, so no
-	// keyword can ever collide with the marker.
-	const PLACEHOLDER_START = '';
-	const PLACEHOLDER_END = '';
-	sortedKeywords.forEach((keyword) => {
-		try {
-			// First pass: replace each occurrence with its own placeholder, capturing
-			// the actual matched substring so its original casing is preserved
-			// (e.g. "Love" stays "Love" instead of becoming the lowercased "love")
-			const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-			const regex = new RegExp(escapedKeyword, 'gi');
-			result = result.replace(regex, (match) => {
-				const placeholder = `${PLACEHOLDER_START}${placeholderIndex++}${PLACEHOLDER_END}`;
-				highlightMap[placeholder] = `**${match}**`;
-				return placeholder;
-			});
-		} catch (error) {
-			console.warn(`Failed to highlight keyword "${keyword}":`, error);
-		}
-	});
-
-	// Second pass: replace all placeholders with highlighted versions. Uses
-	// split/join (plain substring matching, not a RegExp) so the placeholder
-	// itself never needs escaping.
-	Object.entries(highlightMap).forEach(([placeholder, highlighted]) => {
-		result = result.split(placeholder).join(highlighted);
-	});
-
-	return result;
+	if (!text) return '';
+	return getHighlightSegments(text, keywords)
+		.map((segment) => (segment.highlighted ? `**${segment.text}**` : segment.text))
+		.join('');
 }
 
 /**
