@@ -18,7 +18,7 @@
    name Obsidian's own core CSS decorates with a search icon and pill-shaped
    input assuming its own internal DOM structure, which clashed badly with
    ours (misplaced icon, wrong input shape) */
-.bible-search-bar {
+.bible-search-modal .bible-search-bar {
 	padding: 12px;
 	border-bottom: 1px solid var(--divider-color);
 	display: flex;
@@ -26,7 +26,7 @@
 	align-items: center;
 }
 
-.bible-search-input {
+.bible-search-modal .bible-search-input {
 	flex: 1;
 	padding: 8px 12px;
 	border: 1px solid var(--background-modifier-border);
@@ -38,12 +38,12 @@
 	outline: none;
 }
 
-.bible-search-input:focus {
+.bible-search-modal .bible-search-input:focus {
 	border-color: var(--interactive-accent);
 	background-color: var(--background-modifier-form-field);
 }
 
-.bible-search-clear {
+.bible-search-modal .bible-search-clear {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -53,7 +53,7 @@
 /* Translation / parallel controls inside the modal. Real radio and
    checkbox inputs stay focusable; their labels are styled as a segmented
    control with a visible focus ring. */
-.bible-search-controls {
+.bible-search-modal .bible-search-controls {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -62,7 +62,7 @@
 	border-bottom: 1px solid var(--divider-color);
 }
 
-.bible-search-translation-group {
+.bible-search-modal .bible-search-translation-group {
 	display: flex;
 	align-items: center;
 	gap: 4px;
@@ -71,7 +71,7 @@
 	border: 0;
 }
 
-.bible-search-controls-legend {
+.bible-search-modal .bible-search-controls-legend {
 	padding: 0;
 	margin-right: 6px;
 	font-size: 12px;
@@ -79,8 +79,8 @@
 	color: var(--text-muted);
 }
 
-.bible-search-translation-option,
-.bible-search-parallel-option {
+.bible-search-modal .bible-search-translation-option,
+.bible-search-modal .bible-search-parallel-option {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
@@ -94,22 +94,22 @@
 	background-color: var(--background-secondary);
 }
 
-.bible-search-translation-option:focus-within,
-.bible-search-parallel-option:focus-within {
+.bible-search-modal .bible-search-translation-option:focus-within,
+.bible-search-modal .bible-search-parallel-option:focus-within {
 	outline: 2px solid var(--interactive-accent);
 	outline-offset: 2px;
 }
 
-.bible-search-translation-option:has(input:checked),
-.bible-search-parallel-option:has(input:checked),
-.bible-search-translation-option.is-selected {
+.bible-search-modal .bible-search-translation-option:has(input:checked),
+.bible-search-modal .bible-search-parallel-option:has(input:checked),
+.bible-search-modal .bible-search-translation-option.is-selected {
 	background-color: var(--interactive-accent);
 	border-color: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
 
-.bible-search-translation-option input.bible-search-translation-input,
-.bible-search-parallel-option input.bible-search-parallel-input {
+.bible-search-modal .bible-search-translation-option input.bible-search-translation-input,
+.bible-search-modal .bible-search-parallel-option input.bible-search-parallel-input {
 	position: absolute;
 	width: 1px;
 	height: 1px;
@@ -121,43 +121,43 @@
 }
 
 /* Back-to-results row shown while viewing an expanded chapter */
-.bible-search-navigation {
+.bible-search-modal .bible-search-navigation {
 	display: flex;
 	align-items: center;
 	padding: 6px 12px;
 	border-bottom: 1px solid var(--divider-color);
 }
 
-.bible-search-navigation.is-hidden {
+.bible-search-modal .bible-search-navigation.is-hidden {
 	display: none;
 }
 
-.bible-search-back {
+.bible-search-modal .bible-search-back {
 	min-height: 32px;
 	padding: 4px 12px;
 	cursor: pointer;
 }
 
-.bible-search-back:focus-visible {
+.bible-search-modal .bible-search-back:focus-visible {
 	outline: 2px solid var(--text-accent);
 	outline-offset: 2px;
 }
 
-.bible-multiselect-toggle {
+.bible-search-modal .bible-multiselect-toggle {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
 }
 
-.bible-multiselect-toggle.is-active {
+.bible-search-modal .bible-multiselect-toggle.is-active {
 	color: var(--text-accent);
 	background-color: var(--background-modifier-active-hover);
 }
 
 /* Multi-select bar: selection count + Insert/Cancel, shown while picking
    several verses to paste together */
-.bible-multiselect-bar {
+.bible-search-modal .bible-multiselect-bar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -167,7 +167,7 @@
 	background-color: var(--background-secondary);
 }
 
-.bible-multiselect-bar.is-hidden {
+.bible-search-modal .bible-multiselect-bar.is-hidden {
 	display: none;
 }
 
@@ -207,7 +207,7 @@
 }
 
 /* Individual Verse Result */
-.bible-verse-result {
+.bible-search-modal .bible-verse-result {
 	padding: 12px;
 	border: 1px solid var(--divider-color);
 	border-radius: 4px;
@@ -222,12 +222,12 @@
 	touch-action: manipulation;
 }
 
-.bible-verse-result:hover {
+.bible-search-modal .bible-verse-result:hover {
 	background-color: var(--background-secondary-alt);
 	border-color: var(--text-muted);
 }
 
-.bible-verse-result.selected {
+.bible-search-modal .bible-verse-result.selected {
 	background-color: var(--background-modifier-active-hover);
 	border-color: var(--interactive-accent);
 }
@@ -729,7 +729,7 @@
 		height: 100%;
 	}
 
-	.bible-search-bar {
+	.bible-search-modal .bible-search-bar {
 		flex-shrink: 0;
 	}
 

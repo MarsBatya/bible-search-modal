@@ -19,9 +19,10 @@ import {
 export function getRussianNumbering(db: initSqlJs.Database): boolean | undefined {
 	let stmt;
 	try {
-		stmt = db.prepare(`SELECT value FROM info WHERE name = 'russian_numbering'`);
+		stmt = db.prepare(`SELECT DISTINCT value FROM info WHERE name = 'russian_numbering'`);
 		if (!stmt.step()) return undefined;
 		const value = String(stmt.get()[0]).trim().toLowerCase();
+		if (stmt.step()) return undefined; // Ambiguous metadata must not select a mapping.
 		if (value === 'true' || value === '1') return true;
 		if (value === 'false' || value === '0') return false;
 		return undefined;
@@ -186,9 +187,8 @@ export function getVerseRange(
 
 /**
  * Get a uniformly random verse from the database.
- * Picks a random offset in [0, rowCount) and reads that row in rowid order -
- * cheap even for a ~31k row table (a full COUNT(*) plus an indexed offset
- * read, no need to materialize or shuffle anything).
+ * Any scan order is sufficient for a uniformly random offset. Avoid sorting
+ * or assuming that an imported table exposes SQLite's optional rowid.
  */
 export function getRandomVerse(dbInstance: DatabaseInstance): Verse | null {
 	if (!dbInstance.isLoaded) {
@@ -211,7 +211,7 @@ export function getRandomVerse(dbInstance: DatabaseInstance): Verse | null {
 		const offset = Math.floor(Math.random() * count);
 
 		stmt = dbInstance.db.prepare(
-			`${VERSE_SELECT} ORDER BY v.rowid LIMIT 1 OFFSET ?`
+			`${VERSE_SELECT} LIMIT 1 OFFSET ?`
 		);
 		stmt.bind([offset]);
 

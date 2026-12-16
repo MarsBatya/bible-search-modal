@@ -82,20 +82,34 @@ export class DatabaseEngine {
 
 			// A count of 66 alone also accepts sequential IDs 1–66, for which
 			// parser lookups like John (500) silently return the wrong result.
-			const books = db.exec('SELECT book_number FROM books ORDER BY book_number')[0]?.values;
+			const books = db.exec('SELECT book_number, short_name, long_name FROM books ORDER BY book_number')[0]?.values;
 			if (!books || ALL_BOOKS.some((id, i) => books[i]?.[0] !== id)) {
 				throw new Error('Unsupported book IDs. Expected the 66 canonical MyBible book numbers.');
 			}
+			if (books.some(([, short, long]) => typeof short !== 'string' || !short.trim()
+				|| typeof long !== 'string' || !long.trim())) {
+				throw new Error('Invalid or blank Bible book names.');
+			}
 			const invalid = db.exec(`
-				SELECT 1 FROM verses v LEFT JOIN books b ON b.book_number = v.book_number
-				WHERE b.book_number IS NULL OR typeof(v.book_number) <> 'integer'
+				SELECT 1 FROM verses v
+				WHERE v.book_number NOT IN (SELECT book_number FROM books) OR typeof(v.book_number) <> 'integer'
 					OR typeof(v.chapter) <> 'integer' OR v.chapter < 1
 					OR typeof(v.verse) <> 'integer' OR v.verse < 1
-					OR typeof(v.text) <> 'text' OR trim(v.text, char(9,10,13,32)) = ''
+					OR typeof(v.text) <> 'text' OR trim(v.text, char(9,10,11,12,13,32,160,8239)) = ''
 				LIMIT 1
 			`);
 			if (invalid.length) throw new Error('Invalid verse reference or empty text in Bible database.');
-			if (db.exec(`
+			// The supplied modules already enforce uniqueness on these non-null columns.
+			const uniqueReference = db.exec(`
+				SELECT 1 FROM pragma_index_list('verses') AS idx
+				JOIN pragma_index_info(idx.name) AS col
+				WHERE idx."unique" = 1 AND idx.partial = 0
+				GROUP BY idx.name
+				HAVING count(*) = 3 AND count(DISTINCT col.name) = 3
+					AND sum(col.name IN ('book_number', 'chapter', 'verse')) = 3
+				LIMIT 1
+			`).length;
+			if (!uniqueReference && db.exec(`
 				SELECT 1 FROM verses GROUP BY book_number, chapter, verse HAVING count(*) > 1 LIMIT 1
 			`).length) throw new Error('Duplicate verse reference in Bible database.');
 
@@ -140,6 +154,7 @@ export class DatabaseEngine {
 	}
 
 	private setStatus(translation: Translation, status: DatabaseStatus): void {
+		if (this.disposed) return;
 		const previous = this.statuses.get(translation);
 		if (previous?.state === status.state && previous.error === status.error) return;
 		this.statuses.set(translation, status);
@@ -181,6 +196,7 @@ export class DatabaseEngine {
 			instance.db.close();
 		}
 		this.databases.clear();
+		this.statuses.clear();
 		this.statusListeners.clear();
 		if (engineInstance === this) engineInstance = null;
 	}
@@ -403,9 +419,9 @@ export class DatabaseEngine {
 	}
 
 	/**
-	 * Download and cache database from URL
+	 * Download and cache a database. Null means committed during unload.
 	 */
-	async fetchDb(translation: 'KJV' | 'RST', url: string): Promise<DatabaseInstance> {
+	async fetchDb(translation: 'KJV' | 'RST', url: string): Promise<DatabaseInstance | null> {
 		this.assertActive();
 		this.setStatus(translation, { state: 'loading' });
 		return this.serialize(translation, async () => {
@@ -418,7 +434,7 @@ export class DatabaseEngine {
 		});
 	}
 
-	private async fetchDbInternal(translation: Translation, url: string): Promise<DatabaseInstance> {
+	private async fetchDbInternal(translation: Translation, url: string): Promise<DatabaseInstance | null> {
 		debug(`[DB] Starting download for ${translation} from URL:`, url);
 
 		const sqlJs = await this.getSqlJs();
@@ -463,12 +479,12 @@ export class DatabaseEngine {
 	/**
 	 * Install a user-selected local SQLite file. Any filename/casing is
 	 * accepted - the contents are validated and saved under the canonical
-	 * plugin filename.
+	 * plugin filename. Null means committed during unload.
 	 */
 	async importDb(
 		translation: Translation,
 		data: ArrayBuffer | Uint8Array,
-	): Promise<DatabaseInstance> {
+	): Promise<DatabaseInstance | null> {
 		this.assertActive();
 		this.setStatus(translation, { state: 'loading' });
 		return this.serialize(translation, async () => {
@@ -489,7 +505,7 @@ export class DatabaseEngine {
 	importDatabase(
 		translation: Translation,
 		data: ArrayBuffer | Uint8Array,
-	): Promise<DatabaseInstance> {
+	): Promise<DatabaseInstance | null> {
 		return this.importDb(translation, data);
 	}
 
@@ -508,8 +524,7 @@ export class DatabaseEngine {
 					return false;
 				}
 				const data = await file.arrayBuffer();
-				await this.installDatabase(translation, await this.getSqlJs(), data);
-				return true;
+				return (await this.installDatabase(translation, await this.getSqlJs(), data)) !== null;
 			} catch (error) {
 				this.markFailure(translation, error);
 				throw error;
@@ -536,18 +551,14 @@ export class DatabaseEngine {
 		translation: Translation,
 		sqlJs: initSqlJs.SqlJsStatic,
 		data: ArrayBuffer,
-	): Promise<DatabaseInstance> {
+	): Promise<DatabaseInstance | null> {
 		let temporary: DatabaseInstance | undefined;
 		try {
 			this.assertActive();
 			temporary = this.createValidatedInstance(sqlJs, translation, new Uint8Array(data));
-			const committed = await this.persistDatabaseFile(translation, data);
-			if (this.disposed) {
-				if (!committed) throw new Error('Database engine has been disposed');
-				// Disk replacement already committed before dispose was observed:
-				// do not report a failed write or publish an in-memory handle.
-				return temporary;
-			}
+			await this.persistDatabaseFile(translation, data);
+			// Persistence succeeded. Unload prevents publication, not commitment.
+			if (this.disposed) return null;
 
 			const old = this.databases.get(translation);
 			this.databases.set(translation, temporary);
@@ -558,7 +569,7 @@ export class DatabaseEngine {
 				old.db.close();
 			}
 			this.setStatus(translation, { state: 'ready' });
-			return this.databases.get(translation)!;
+			return this.databases.get(translation) ?? null;
 		} finally {
 			if (temporary) {
 				disposeSearchCorpus(temporary);
@@ -570,9 +581,9 @@ export class DatabaseEngine {
 
 	/**
 	 * Write `data` to the canonical path, preserving the previous file on failure.
-	 * Returns `true` once the canonical path on disk has been committed to `data`.
+	 * A successful canonical write or final rename is the commit point.
 	 */
-	private async persistDatabaseFile(translation: Translation, data: ArrayBuffer): Promise<boolean> {
+	private async persistDatabaseFile(translation: Translation, data: ArrayBuffer): Promise<void> {
 		const adapter = this.vault.adapter;
 		const filePath = `${this.pluginDataDir}${CANONICAL_DATABASE_FILES[translation]}`;
 		const temporaryPath = `${filePath}.tmp`;
@@ -588,24 +599,29 @@ export class DatabaseEngine {
 
 		if (typeof rename !== 'function') {
 			// Minimal adapters (mostly tests) may not expose rename. Fall back
-			// to a direct write, keeping the old bytes for rollback when the
-			// adapter can tell us whether a file exists.
+			// to a direct write, keeping the old bytes for rollback.
 			let previous: ArrayBuffer | undefined;
-			const exists = (adapter as unknown as { exists?: (path: string) => Promise<boolean> }).exists;
-			if (typeof exists === 'function' && await exists.call(adapter, filePath)) {
-				previous = await adapter.readBinary(filePath);
-			}
 			try {
-				this.assertActive();
+				previous = await adapter.readBinary(filePath);
+			} catch (error) {
+				if (!isMissingFileError(error)) throw error;
+			}
+			this.assertActive();
+			try {
 				await adapter.writeBinary(filePath, data);
-				this.assertActive();
 			} catch (error) {
 				if (previous) {
-					await adapter.writeBinary(filePath, previous).catch(() => undefined);
+					try {
+						await adapter.writeBinary(filePath, previous);
+					} catch (restoreError) {
+						throw new Error(`${errorMessage(error)}. Restore failed: ${errorMessage(restoreError)}`);
+					}
+				} else {
+					await this.safeRemove(filePath);
 				}
 				throw error;
 			}
-			return true;
+			return;
 		}
 
 		const exists = (adapter as unknown as { exists?: (path: string) => Promise<boolean> }).exists;
@@ -640,7 +656,6 @@ export class DatabaseEngine {
 			}
 
 			if (movedAside) await this.safeRemove(backupPath);
-			return true;
 		} finally {
 			await this.safeRemove(temporaryPath);
 		}

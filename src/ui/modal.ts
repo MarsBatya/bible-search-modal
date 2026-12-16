@@ -53,6 +53,9 @@ interface ResultsSnapshot {
 	scrollTop: number;
 }
 
+// A second modal can insert while the previous modal's mobile timers still run.
+const pendingFocus = new WeakMap<BibleSearchPlugin, () => void>();
+
 /**
  * Bible Search Modal - Main UI component for searching and inserting verses
  */
@@ -903,11 +906,12 @@ export class BibleSearchModal extends Modal {
 	 * pane/editor switch, explicit cursor movement, or plugin unload.
 	 */
 	private restoreEditorFocus(editor: Editor, pos: EditorPosition) {
+		pendingFocus.get(this.plugin)?.();
 		const apply = () => {
-			editor.setSelection(pos);
 			editor.focus();
 			editor.scrollIntoView({ from: pos, to: pos }, true);
 		};
+		editor.setSelection(pos);
 		apply();
 		if (!Platform.isMobile) return;
 
@@ -919,6 +923,7 @@ export class BibleSearchModal extends Modal {
 		const cancel = () => {
 			if (cancelled) return;
 			cancelled = true;
+			pendingFocus.delete(this.plugin);
 			for (const timer of timers) {
 				window.clearTimeout(timer);
 			}
@@ -930,6 +935,7 @@ export class BibleSearchModal extends Modal {
 			unregisterUnload = undefined;
 		};
 
+		pendingFocus.set(this.plugin, cancel);
 		unregisterUnload = this.plugin.registerUnloadCallback?.(cancel);
 		for (const eventName of interactionEvents) {
 			window.addEventListener(eventName, cancel, true);
@@ -937,17 +943,12 @@ export class BibleSearchModal extends Modal {
 
 		const retry = (isLast: boolean) => {
 			if (cancelled) return;
-			const active = this.app.workspace.activeEditor;
-			if (active && active.editor !== editor) {
+			if (this.app.workspace.activeEditor?.editor !== editor) {
 				cancel();
 				return;
 			}
-			const cursor = typeof editor.getCursor === 'function' ? editor.getCursor() : null;
-			if (
-				cursor &&
-				(cursor.line !== pos.line || cursor.ch !== pos.ch) &&
-				!(cursor.line === 0 && cursor.ch === 0)
-			) {
+			const cursor = editor.getCursor();
+			if (cursor.line !== pos.line || cursor.ch !== pos.ch || editor.somethingSelected()) {
 				cancel();
 				return;
 			}

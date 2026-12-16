@@ -1,8 +1,11 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { stripVTControlCharacters } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
 	parseArgs,
 	executeQuery,
 	loadDatabasePair,
+	loadAvailableDatabases,
 	DatabasePair,
 	renderHumanReadable,
 	isDirectExecution,
@@ -15,7 +18,19 @@ describe('Bible CLI', () => {
 		databases = await loadDatabasePair();
 	});
 
+	afterAll(() => {
+		databases.kjv.db.close();
+		databases.rst.db.close();
+	});
+
 	describe('Argument Parsing', () => {
+		it('does not silently substitute defaults for explicit invalid options', async () => {
+			await expect(loadAvailableDatabases('tests')).rejects.toThrow('No Bible databases');
+			expect(() => parseArgs(['-t', 'KJ'])).toThrow('--translation');
+			expect(() => parseArgs(['--db-dir'])).toThrow('--db-dir');
+			expect(parseArgs(['--db-dir=a=b']).dbDir).toBe('a=b');
+		});
+
 		it('should parse simple address query', () => {
 			const opts = parseArgs(['John', '3:16']);
 			expect(opts.query).toBe('John 3:16');
@@ -143,7 +158,16 @@ describe('Bible CLI', () => {
 			expect(rendered).toContain('Ибо так возлюбил Бог мир');
 		});
 
+		it('opens only the selected source for a non-interactive query without parallel output', async () => {
+			const single = await loadAvailableDatabases('pkg', 'RST');
+			expect(single.kjv).toBeUndefined();
+			expect(single.rst?.isLoaded).toBe(true);
+			single.rst?.db.close();
+		});
+
 		it('supports single-database execution and safe ANSI highlighting', () => {
+			expect(() => executeQuery({ rst: databases.rst }, 'John 3:16', { translation: 'KJV' })).toThrow('KJV');
+			expect(executeQuery({ rst: databases.rst }, 'John 3:16').sourceTranslation).toBe('RST');
 			const single = executeQuery({ kjv: databases.kjv }, 'John 3:16', { parallel: false });
 			expect(single.verses).toHaveLength(1);
 			expect(single.targetTranslation).toBeNull();
@@ -159,14 +183,15 @@ describe('Bible CLI', () => {
 				['world', '33', 'm'],
 				true
 			);
-			expect(rendered).not.toContain('\x1b[\x1b[');
+			expect(rendered).toContain('\x1b[1mworld');
+			expect(stripVTControlCharacters(rendered)).toContain(res.verses[0]!.text);
 		});
 
 		it('detects direct execution via normalized file URLs', () => {
 			expect(isDirectExecution('cli/index.ts', import.meta.url)).toBe(false);
 			expect(isDirectExecution(undefined, import.meta.url)).toBe(false);
 			expect(isDirectExecution(process.argv[1], import.meta.url)).toBe(false);
-			const cliPath = new URL('../cli/index.ts', import.meta.url).pathname;
+			const cliPath = fileURLToPath(new URL('../cli/index.ts', import.meta.url));
 			const cliUrl = new URL('../cli/index.ts', import.meta.url).href;
 			expect(isDirectExecution(cliPath, cliUrl)).toBe(true);
 		});

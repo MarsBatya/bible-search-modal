@@ -151,7 +151,7 @@ export function getHighlightSegments(
 	if (!text) return [];
 
 	const uniqueKeywords = Array.from(
-		new Set(keywords.map((k) => k.toLowerCase()).filter((k) => k.length > 0))
+		new Set(keywords.filter((k) => k.trim().length > 0))
 	).sort((a, b) => b.length - a.length);
 
 	if (uniqueKeywords.length === 0) {
@@ -163,18 +163,19 @@ export function getHighlightSegments(
 
 	for (const keyword of uniqueKeywords) {
 		const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-		const regex = new RegExp(escapedKeyword, 'gi');
+		const regex = new RegExp(escapedKeyword, 'giu');
 		let match: RegExpExecArray | null;
 		while ((match = regex.exec(text)) !== null) {
 			const start = match.index;
 			const end = start + match[0].length;
-			if (end === start) {
-				regex.lastIndex++;
-				continue;
-			}
+
 			let overlaps = false;
 			for (let idx = start; idx < end; idx++) {
 				if (claimed[idx]) {
+					// A rejected match may overlap the next valid start ("xxaaa", "xxa" + "aa").
+					let next = idx + 1;
+					while (claimed[next]) next++;
+					regex.lastIndex = next;
 					overlaps = true;
 					break;
 				}

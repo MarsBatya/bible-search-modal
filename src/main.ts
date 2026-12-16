@@ -187,7 +187,7 @@ export default class BibleSearchPlugin extends Plugin {
 			dbEngine.ensureDb('KJV', 5000).catch(() => null),
 			dbEngine.ensureDb('RST', 5000).catch(() => null),
 		]);
-		if (this.unloaded) return;
+		if (this.unloaded || this.app.workspace.activeEditor?.editor !== editor) return;
 		const loadedDbs: DatabaseInstance[] = [kjv, rst].filter(
 			(db): db is DatabaseInstance => !!db?.isLoaded
 		);
@@ -224,27 +224,26 @@ export default class BibleSearchPlugin extends Plugin {
 	 *
 	 * @param translation 'KJV' or 'RST'
 	 * @param verseFormat Format template to use; defaults to the plugin's configured template
-	 * @param stripMarkup Whether to strip Strong's numbers/markup; defaults to the plugin's setting
-	 * @returns The formatted verse, or null if that database isn't available
+	 * @param stripMarkup Override both text tokens. Omit to honor the template.
+	 * @returns The formatted verse, or null for an unavailable database or invalid template
 	 */
 	async retrieveRandomVerse(
 		translation: 'KJV' | 'RST',
 		verseFormat?: string,
 		stripMarkup?: boolean
 	): Promise<string | null> {
+		const template = verseFormat ?? this.settings.verseFormat;
+		if (!validateTemplate(template).valid) return null;
 		const db = await this.dbEngine.ensureDb(translation, 5000).catch(() => null);
-		if (!db) {
+		if (this.unloaded || !db?.isLoaded) {
 			return null;
 		}
 		const verse = getRandomVerse(db);
 		if (!verse) {
 			return null;
 		}
-		const baseTemplate = verseFormat ?? this.settings.verseFormat;
-		const template = stripMarkup === false
-			? baseTemplate.replace(/\{text\}/g, '{raw_text}')
-			: baseTemplate;
-		return formatVerse(verse, template);
+		if (stripMarkup === undefined) return formatVerse(verse, template);
+		return formatVerse(verse, template.replace(/\{(?:raw_)?text\}/g, stripMarkup ? '{text}' : '{raw_text}'));
 	}
 
 	/**
@@ -289,8 +288,8 @@ export default class BibleSearchPlugin extends Plugin {
 	 */
 	async importDatabase(translation: Translation, file: File): Promise<void> {
 		const data = await file.arrayBuffer();
-		await this.dbEngine.importDb(translation, data);
-		new Notice(`${translation} database imported successfully`);
+		const installed = await this.dbEngine.importDb(translation, data);
+		if (installed && !this.unloaded) new Notice(`${translation} database imported successfully`);
 	}
 
 	/**
@@ -300,9 +299,11 @@ export default class BibleSearchPlugin extends Plugin {
 	async importDatabaseFromPicker(translation: Translation): Promise<boolean> {
 		try {
 			const imported = await this.dbEngine.importLocalFile(translation, pickDatabaseFile);
+			if (this.unloaded) return false;
 			if (imported) new Notice(`${translation} database imported successfully`);
 			return imported;
 		} catch (error) {
+			if (this.unloaded) return false;
 			console.error(`Failed to import ${translation} database:`, error);
 			new Notice(`Failed to import ${translation} database: ${String(error)}`);
 			return false;

@@ -123,8 +123,12 @@ function findDatabaseFile(dir: string, baseName: string): string | null {
 export function resolveDbDir(customDir?: string): string {
 	const possibleDirs: string[] = [];
 
-	if (customDir) {
-		possibleDirs.push(path.resolve(customDir));
+	if (customDir !== undefined) {
+		const dir = path.resolve(customDir);
+		if (!customDir.trim() || (!findDatabaseFile(dir, 'KJV+') && !findDatabaseFile(dir, 'RST+'))) {
+			throw new Error(`No Bible databases found in ${dir}`);
+		}
+		return dir;
 	}
 	if (process.env.BIBLE_DB_DIR) {
 		possibleDirs.push(path.resolve(process.env.BIBLE_DB_DIR));
@@ -150,7 +154,7 @@ export function resolveDbDir(customDir?: string): string {
 	}
 
 	throw new Error(
-		`Could not locate Bible databases (KJV+ and RST+). Checked:\n  ${possibleDirs.join('\n  ')}\nUse --db-dir <path> or set BIBLE_DB_DIR environment variable.`
+		`Could not locate Bible databases (KJV+ or RST+). Checked:\n  ${possibleDirs.join('\n  ')}\nUse --db-dir <path> or set BIBLE_DB_DIR environment variable.`
 	);
 }
 
@@ -195,10 +199,15 @@ export interface DatabasePair {
 
 export type AvailableDatabases = Partial<DatabasePair>;
 
-export async function loadAvailableDatabases(customDbDir?: string): Promise<AvailableDatabases> {
+export async function loadAvailableDatabases(customDbDir?: string, preferredOnly?: 'KJV' | 'RST'): Promise<AvailableDatabases> {
 	const dir = resolveDbDir(customDbDir);
 	const hasKjv = findDatabaseFile(dir, 'KJV+') !== null;
 	const hasRst = findDatabaseFile(dir, 'RST+') !== null;
+	if (preferredOnly && hasKjv && hasRst) {
+		return preferredOnly === 'KJV'
+			? { kjv: await loadDatabase(dir, 'KJV') }
+			: { rst: await loadDatabase(dir, 'RST') };
+	}
 	const [kjv, rst] = await Promise.all([
 		hasKjv ? loadDatabase(dir, 'KJV') : Promise.resolve(undefined),
 		hasRst ? loadDatabase(dir, 'RST') : Promise.resolve(undefined),
@@ -471,20 +480,14 @@ export function parseArgs(args: string[]): CliOptions {
 		} else if (arg.startsWith('--limit=')) {
 			const val = arg.split('=')[1];
 			if (val) options.limit = parseInt(val, 10) || 20;
-		} else if (arg === '--translation' || arg === '-t') {
-			const next = args[++i]?.toUpperCase();
-			if (next === 'KJV' || next === 'RST') {
-				options.translation = next;
-			}
-		} else if (arg.startsWith('--translation=')) {
-			const val = arg.split('=')[1]?.toUpperCase();
-			if (val === 'KJV' || val === 'RST') {
-				options.translation = val;
-			}
-		} else if (arg === '--db-dir') {
-			options.dbDir = args[++i];
-		} else if (arg.startsWith('--db-dir=')) {
-			options.dbDir = arg.split('=')[1];
+		} else if (arg === '--translation' || arg === '-t' || arg.startsWith('--translation=')) {
+			const value = (arg.startsWith('--translation=') ? arg.slice('--translation='.length) : args[++i])?.toUpperCase();
+			if (value !== 'KJV' && value !== 'RST') throw new Error('Expected KJV or RST for --translation');
+			options.translation = value;
+		} else if (arg === '--db-dir' || arg.startsWith('--db-dir=')) {
+			const dir = arg === '--db-dir' ? args[++i] : arg.slice('--db-dir='.length);
+			if (!dir?.trim()) throw new Error('Expected a directory for --db-dir');
+			options.dbDir = dir;
 		} else if (!arg.startsWith('-')) {
 			queryParts.push(arg);
 		}
@@ -541,7 +544,7 @@ OPTIONS:
   -n, --limit <num>          Max results for keyword search (default: 20)
   -t, --translation <KJV|RST> Force source translation instead of auto-detecting
   -i, --interactive          Start interactive REPL mode
-  --db-dir <path>            Custom path to database directory (containing KJV+ and RST+)
+  --db-dir <path>            Custom path to database directory (containing KJV+, RST+, or both)
   --no-color                 Disable ANSI terminal colors
   -h, --help                 Show this help screen
 `);
@@ -642,9 +645,11 @@ Interactive Commands:
 			if (val === 'KJV' || val === 'RST') {
 				state.translation = val;
 				console.log(`Source translation forced to ${val}`);
-			} else {
+			} else if (val === 'AUTO') {
 				state.translation = undefined;
 				console.log('Source translation set to auto-detect');
+			} else {
+				console.log('Expected trans kjv, trans rst or trans auto');
 			}
 			rl.prompt();
 			continue;
@@ -702,7 +707,11 @@ export async function main(): Promise<void> {
 	// Load SQLite databases
 	let databases: AvailableDatabases;
 	try {
-		databases = await loadAvailableDatabases(options.dbDir);
+		// The REPL can switch sources and enable parallel output between queries.
+		const preferredOnly = !options.interactive && !options.parallel && query
+			? options.translation ?? detectLanguage(query.trim())
+			: undefined;
+		databases = await loadAvailableDatabases(options.dbDir, preferredOnly);
 	} catch (err) {
 		console.error(
 			colorize(colors.red, `Failed to load Bible databases: ${(err as Error).message}`, options.color)
@@ -750,7 +759,7 @@ export function isDirectExecution(argv1: string | undefined, moduleUrl: string):
 // Run directly when executed
 if (typeof process !== 'undefined' && process.argv && isDirectExecution(process.argv[1], import.meta.url)) {
 	main().catch((err) => {
-		console.error('Fatal:', err);
+		console.error('Error:', err instanceof Error ? err.message : err);
 		process.exit(1);
 	});
 }

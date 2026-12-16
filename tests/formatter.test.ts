@@ -162,9 +162,9 @@ describe('Formatter Utilities', () => {
 			expect(result).toContain('For God so loved the world');
 		});
 
-		it('should preserve markup when flag is false', () => {
+		it('should preserve markup for the raw text token', () => {
 			const template = '{raw_text}';
-			const result = formatVerse(testVerse, template, false);
+			const result = formatVerse(testVerse, template);
 			expect(result).toContain('<S>');
 		});
 
@@ -303,6 +303,11 @@ describe('Formatter Utilities', () => {
 			expect(result).toContain('**want**');
 			expect(result).toContain('**light**');
 			expect(result).toContain('**high**');
+		});
+
+		it('finds later overlapping starts and preserves Unicode and regex literals', () => {
+			expect(highlightKeywords('xxaaa', ['xxa', 'aa'])).toBe('**xxa****aa**');
+			expect(highlightKeywords('İ 𐐀 .+', ['İ', '𐐨', '.+', '', ' '])).toBe('**İ** **𐐀** **.+**');
 		});
 
 		it('does not collide with numeric keywords like "0" alongside word keywords', () => {

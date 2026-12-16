@@ -27,6 +27,11 @@ describe('Bible Reference Parser', () => {
 			['3 Jn 1:1', BOOK_MAPPINGS.THIRD_JOHN],
 			['2 Kgs 1:1', BOOK_MAPPINGS.SECOND_KINGS],
 			['1 Jn. 1:1', BOOK_MAPPINGS.FIRST_JOHN],
+			['1–я Царств 1:1', BOOK_MAPPINGS.FIRST_SAMUEL],
+			['1-яЦарств 1:1', BOOK_MAPPINGS.FIRST_SAMUEL],
+			['1 — е Иоанна 1:1', BOOK_MAPPINGS.FIRST_JOHN],
+			['Песнь песней 1:1', 260],
+			['Song of Solomon 1:1', 260],
 			['2Ин 1:1', BOOK_MAPPINGS.SECOND_JOHN],
 		])('allows ordinal spacing in exact book aliases: %s', (query, book) => {
 			expect(parseReference(query)).toMatchObject({ book_number: book, chapter: 1, verseStart: 1 });

@@ -1062,7 +1062,7 @@ describe('modal phase 5 interaction', () => {
 			expect(editor.setSelection).toHaveBeenCalledTimes(1);
 
 			vi.advanceTimersByTime(300);
-			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			expect(editor.focus).toHaveBeenCalledTimes(1);
 			modal.onClose();
 		} finally {
 			vi.useRealTimers();
@@ -1074,7 +1074,7 @@ describe('modal phase 5 interaction', () => {
 		try {
 			platformMock.isMobile = true;
 
-			// Case 1: OS drops cursor to 0:0 without user interaction -> retries run.
+			// Case 1: Retry focus only while the insertion point remains unchanged.
 			const unloadHandlers = new Set<() => void>();
 			const plugin = {
 				...createPlugin(),
@@ -1084,48 +1084,62 @@ describe('modal phase 5 interaction', () => {
 				},
 			};
 			const modal = createModal(plugin);
-			let cursor = { line: 0, ch: 0 };
+			let cursor = { line: 3, ch: 8 };
 			const editor = {
 				setSelection: vi.fn(),
 				focus: vi.fn(),
 				scrollIntoView: vi.fn(),
 				getCursor: vi.fn(() => cursor),
+				somethingSelected: vi.fn(() => false),
 			};
+			Object.assign(modal.app.workspace, { activeEditor: { editor } });
 			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
 			expect(editor.setSelection).toHaveBeenCalledTimes(1);
 			vi.advanceTimersByTime(50);
-			expect(editor.setSelection).toHaveBeenCalledTimes(2);
+			expect(editor.focus).toHaveBeenCalledTimes(2);
 			vi.advanceTimersByTime(200);
-			expect(editor.setSelection).toHaveBeenCalledTimes(3);
+			expect(editor.focus).toHaveBeenCalledTimes(3);
+			expect(editor.setSelection).toHaveBeenCalledOnce();
+			expect(unloadHandlers.size).toBe(0);
+
+			editor.focus.mockClear();
+			modal['restoreEditorFocus'](editor as never, cursor);
+			modal['restoreEditorFocus'](editor as never, cursor);
+			expect(unloadHandlers.size).toBe(1);
+			cursor = { line: 0, ch: 0 };
+			vi.advanceTimersByTime(300);
+			expect(editor.focus).toHaveBeenCalledTimes(2);
+			expect(unloadHandlers.size).toBe(0);
+			cursor = { line: 3, ch: 8 };
 
 			// Case 2: user interaction cancels pending retries.
-			editor.setSelection.mockClear();
+			editor.focus.mockClear();
 			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
 			window.dispatchEvent(new Event('keydown'));
 			vi.advanceTimersByTime(300);
-			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			expect(editor.focus).toHaveBeenCalledTimes(1);
 
 			// Case 3: cursor explicitly moved elsewhere cancels retries.
-			editor.setSelection.mockClear();
+			editor.focus.mockClear();
 			cursor = { line: 10, ch: 2 };
 			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
 			vi.advanceTimersByTime(300);
-			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			expect(editor.focus).toHaveBeenCalledTimes(1);
 
 			// Case 4: plugin unload cancels retries.
-			editor.setSelection.mockClear();
-			cursor = { line: 0, ch: 0 };
+			editor.focus.mockClear();
+			cursor = { line: 3, ch: 8 };
 			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
 			for (const cb of unloadHandlers) cb();
 			vi.advanceTimersByTime(300);
-			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			expect(editor.focus).toHaveBeenCalledTimes(1);
 
 			// Case 5: active editor switched to another pane cancels retries.
-			editor.setSelection.mockClear();
+			editor.focus.mockClear();
 			Object.assign(modal.app.workspace, { activeEditor: { editor: {} } });
 			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
 			vi.advanceTimersByTime(300);
-			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			expect(editor.focus).toHaveBeenCalledTimes(1);
 
 			modal.onClose();
 		} finally {

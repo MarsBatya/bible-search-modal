@@ -158,8 +158,10 @@ export async function search(
 		result = await keywordSearch(trimmedQuery, keywords, selectedDb, rstDb, kjvDb, showParallel, offset);
 	}
 
-	// Cache result
-	searchCache.set(cacheKey, result);
+	// An entirely missing parallel batch may be a transient database failure.
+	if (!result.parallelResults || result.parallelResults.some(Boolean)) {
+		searchCache.set(cacheKey, result);
+	}
 
 	return result;
 }
@@ -213,18 +215,24 @@ function matchesEdition(db: DatabaseInstance, book: number): boolean {
 export function getParallelVerses(
 	verses: Verse[], source: DatabaseInstance, target: DatabaseInstance
 ): (Verse | undefined)[] {
-	const lookup = createVerseLookup(target);
+	const missing = () => verses.map(() => undefined);
+	if (!verses.length || !source.isLoaded || !target.isLoaded) return missing();
+	let lookup: ReturnType<typeof createVerseLookup> | undefined;
 	try {
+		lookup = createVerseLookup(target);
 		return verses.map(({ book_number: book, chapter, verse }) => {
 			const mapped = convertVersification(book, chapter, verse, source.russianNumbering, target.russianNumbering);
 			if (!mapped) return undefined;
 			if (source.russianNumbering !== target.russianNumbering
 				&& EDITION_SHIFTS[book]?.chapters.some(([c]) => c === chapter)
 				&& (!matchesEdition(source, book) || !matchesEdition(target, book))) return undefined;
-			return lookup.get(book, mapped.chapter, mapped.verse);
+			return lookup?.get(book, mapped.chapter, mapped.verse);
 		});
+	} catch (error) {
+		debug('Parallel lookup failed:', String(error));
+		return missing();
 	} finally {
-		lookup.free();
+		lookup?.free();
 	}
 }
 

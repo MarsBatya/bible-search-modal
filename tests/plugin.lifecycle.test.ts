@@ -60,6 +60,10 @@ describe('safe verse insertion', () => {
 		} as never;
 		expect(await plugin.retrieveRandomVerse('KJV', '{text}', false)).toBe('<S>123</S>');
 		expect(await plugin.retrieveRandomVerse('KJV', '{text}', true)).toBe('');
+		expect(await plugin.retrieveRandomVerse('KJV', '{raw_text}', true)).toBe('');
+		expect(await plugin.retrieveRandomVerse('KJV', '{raw_text}')).toBe('<S>123</S>');
+		expect(await plugin.retrieveRandomVerse('KJV', ' ')).toBeNull();
+		expect(await plugin.retrieveRandomVerse('KJV', '{oops}')).toBeNull();
 	});
 });
 

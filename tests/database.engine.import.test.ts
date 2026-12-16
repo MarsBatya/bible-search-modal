@@ -17,6 +17,7 @@ vi.mock('../src/database/wasm-loader', () => ({
 	getWasmBinary: getWasmBinaryMock,
 }));
 
+import { getRandomVerse } from '../src/database/queries';
 import { DatabaseEngine, CANONICAL_DATABASE_FILES } from '../src/database/engine';
 import type { DatabaseStatusState } from '../src/database/status';
 
@@ -85,6 +86,23 @@ describe('DatabaseEngine local import and replacement', () => {
 		return bytes;
 	}
 
+	it('supports WITHOUT ROWID verses and treats contradictory numbering as unknown', async () => {
+		const db = new SQL.Database(validDatabase('test verse'));
+		db.run(`
+			ALTER TABLE verses RENAME TO original;
+			CREATE TABLE verses (book_number INTEGER, chapter INTEGER, verse INTEGER, text TEXT,
+				PRIMARY KEY(book_number, chapter, verse)) WITHOUT ROWID;
+			INSERT INTO verses SELECT * FROM original;
+			INSERT INTO info VALUES ('russian_numbering', 'true'), ('russian_numbering', 'false');
+		`);
+		const { engine } = makeAdapter();
+		const instance = await engine.importDb('KJV', db.export());
+		db.close();
+		expect(instance?.russianNumbering).toBeUndefined();
+		expect(getRandomVerse(instance!)?.text).toBe('test verse');
+		engine.dispose();
+	});
+
 	it('imports the supplied .SQlite3 databases under canonical filenames', async () => {
 		const { engine, files } = makeAdapter();
 		const kjv = new Uint8Array(await fs.readFile('pkg/KJV+.SQlite3'));
@@ -104,6 +122,9 @@ describe('DatabaseEngine local import and replacement', () => {
 
 	it.each([
 		['noncanonical IDs', 'UPDATE books SET book_number = 43 WHERE book_number = 500'],
+		['blank short name', "UPDATE books SET short_name = char(160)"],
+		['null long name', 'UPDATE books SET long_name = NULL'],
+		['partial unique index', 'CREATE UNIQUE INDEX partial_ref ON verses(book_number,chapter,verse) WHERE chapter > 1; INSERT INTO verses SELECT * FROM verses'],
 		['orphan verses', 'UPDATE verses SET book_number = 999'],
 		['invalid chapter', 'UPDATE verses SET chapter = 0'],
 		['fractional verse', 'UPDATE verses SET verse = 1.5'],
@@ -119,7 +140,7 @@ describe('DatabaseEngine local import and replacement', () => {
 		const { engine, adapter, files } = makeAdapter({ [path]: original });
 		const active = await engine.loadDb('KJV');
 		expect(active?.isLoaded).toBe(true);
-		await expect(engine.importDb('KJV', invalid)).rejects.toThrow(/book IDs|verse reference/);
+		await expect(engine.importDb('KJV', invalid)).rejects.toThrow(/book IDs|book names|verse reference/);
 		expect(adapter.writeBinary).not.toHaveBeenCalled();
 		expect(engine.getDb('KJV')).toBe(active);
 		expect(files.get(path)).toEqual(toArrayBuffer(original));
@@ -325,8 +346,8 @@ describe('DatabaseEngine local import and replacement', () => {
 		engine.dispose();
 		finishCommit();
 
-		const tempHandle = await importing;
-		expect(() => tempHandle.db.exec('SELECT 1')).toThrow();
+		await expect(importing).resolves.toBeNull();
+		expect(engine.getStatus('KJV').state).toBe('not-configured');
 		expect(engine.getDb('KJV')).toBeUndefined();
 		expect(files.get(path)).toEqual(toArrayBuffer(replacement));
 		expect(files.has(`${path}.tmp`)).toBe(false);

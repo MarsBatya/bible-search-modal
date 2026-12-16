@@ -139,7 +139,7 @@ describe('DatabaseEngine downloaded database validation', () => {
 		const loading = engine.loadDb('KJV');
 		const installed = await installing;
 		expect(await loading).toBe(installed);
-		expect(adapter.readBinary).not.toHaveBeenCalled();
+		expect(adapter.readBinary).toHaveBeenCalledOnce(); // rollback snapshot only
 		engine.dispose();
 	});
 
@@ -157,7 +157,18 @@ describe('DatabaseEngine downloaded database validation', () => {
 		engine.dispose();
 	});
 
-	it('closes a temporary download disposed during its write', async () => {
+	it('restores bytes after a partial direct write without exists()', async () => {
+		const { engine, adapter, files } = makeEngine(validDbBytes);
+		adapter.writeBinary.mockImplementationOnce(async (path) => {
+			files.set(path, new ArrayBuffer(1));
+			throw new Error('partial write');
+		});
+		await expect(engine.importDb('KJV', validDbBytes)).rejects.toThrow('partial write');
+		expect([...files.values()]).toEqual([validDbBytes.slice().buffer]);
+		engine.dispose();
+	});
+
+	it('closes a temporary download disposed during its committed write', async () => {
 		const { engine, adapter } = makeEngine();
 		let finishWrite!: () => void;
 		adapter.writeBinary.mockImplementationOnce(() => new Promise<void>((resolve) => { finishWrite = resolve; }));
@@ -167,7 +178,7 @@ describe('DatabaseEngine downloaded database validation', () => {
 		await vi.waitFor(() => expect(adapter.writeBinary).toHaveBeenCalledOnce());
 		engine.dispose();
 		finishWrite();
-		await expect(installing).rejects.toThrow('disposed');
+		await expect(installing).resolves.toBeNull();
 		const temporary = create.mock.results[0]?.value as { db: initSqlJs.Database };
 		expect(() => temporary.db.exec('SELECT 1')).toThrow();
 		expect(engine.getDb('KJV')).toBeUndefined();

@@ -6,8 +6,8 @@
  * directly, so it's the most critical integration point in the plugin.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { search } from '../src/search/engine';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { search, getParallelVerses } from '../src/search/engine';
 import { DatabaseInstance } from '../src/types';
 import { initializeSQL, loadTestDatabase, getDbPath, closeDatabase } from './setup';
 import { BOOK_MAPPINGS } from '../src/utils/book-mappings';
@@ -40,6 +40,34 @@ describe('Search Engine', () => {
 			expect(forward.parallelResults?.[0]).toMatchObject({ chapter: sc, verse: sv, translation: 'RST' });
 			const reverse = await search(`${book} ${sc}:${sv}`, kjvDb, rstDb, true, 0, { translation: 'RST' });
 			expect(reverse.parallelResults?.[0]).toMatchObject({ chapter: wc, verse: wv, translation: 'KJV' });
+		});
+
+		it('keeps primary rows aligned when lookup or layout preparation fails and retries later', async () => {
+			const rows = (await search('Jonah 2:1-2', kjvDb, rstDb, false)).results;
+			const source = { ...kjvDb };
+			for (const database of [rstDb, source]) {
+				const prepare = vi.spyOn(database.db, 'prepare').mockImplementationOnce(() => { throw new Error('offline'); });
+				try {
+					expect(getParallelVerses(rows, source, rstDb)).toEqual([undefined, undefined]);
+				} finally {
+					prepare.mockRestore();
+				}
+			}
+			expect(getParallelVerses(rows, source, rstDb)[0]?.verse).toBe(2);
+		});
+
+		it('retries optional counterparts after a transient statement failure', async () => {
+			const target = { ...rstDb };
+			const prepare = vi.spyOn(target.db, 'prepare').mockImplementationOnce(() => { throw new Error('offline'); });
+			try {
+				const first = await search('John 3:16', kjvDb, target, true);
+				expect(first.results).toHaveLength(1);
+				expect(first.parallelResults).toEqual([undefined]);
+			} finally {
+				prepare.mockRestore();
+			}
+			const retry = await search('John 3:16', kjvDb, target, true);
+			expect(retry.parallelResults?.[0]?.verse).toBe(16);
 		});
 
 		it('pairs the actual Jonah prayer, not just another existing verse', async () => {

@@ -37,7 +37,11 @@ export function parseReference(input: string): ParsedReference | null {
 		return null;
 	}
 
-	const trimmed = input.trim().replace(/\s+/g, ' ').replace(/\s*[-–—]\s*(?=\d)/g, '-');
+	const trimmed = input.trim()
+		.replace(/\s+/g, ' ')
+		.replace(/[–—]/g, '-')
+		.replace(/^([1-4])\s*-\s*([яе])\.?\s*/i, '$1-$2 ')
+		.replace(/\s*-\s*(?=\d)/g, '-');
 	if (trimmed.length === 0) {
 		return null;
 	}
