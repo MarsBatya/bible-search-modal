@@ -41,7 +41,7 @@ describe('search coordination', () => {
 		counterpart.resolve(database('RST'));
 		await pending;
 		expect(onParallel).toHaveBeenCalledOnce();
-		expect(parallelMock).toHaveBeenCalledWith([verse], expect.objectContaining({ translation: 'RST' }));
+		expect(parallelMock).toHaveBeenCalledWith([verse], expect.objectContaining({ translation: 'KJV' }), expect.objectContaining({ translation: 'RST' }));
 	});
 
 	it('does not load the counterpart when parallel display is disabled', async () => {
@@ -105,7 +105,7 @@ describe('search coordination', () => {
 		rows.push({ ...verse, verse: 17 });
 		counterpart.resolve(database('RST'));
 		await pending;
-		expect(parallelMock).toHaveBeenLastCalledWith(rows, expect.objectContaining({ translation: 'RST' }));
+		expect(parallelMock).toHaveBeenLastCalledWith(rows, expect.objectContaining({ translation: 'KJV' }), expect.objectContaining({ translation: 'RST' }));
 		expect(onParallel.mock.lastCall?.[0].results).toHaveLength(2);
 	});
 

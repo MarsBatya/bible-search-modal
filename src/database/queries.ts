@@ -13,25 +13,20 @@ import {
  */
 
 /**
- * Read the `russian_numbering` flag from a module's `info` table.
- * Used to detect whether this translation numbers Psalms/Job/Song of
- * Solomon using the Synodal (Orthodox) tradition instead of the standard
- * one - see utils/versification.ts. Defaults to false (standard numbering)
- * if the row is missing.
+ * Missing, unrecognized or unreadable optional metadata is unknown. Don't
+ * silently assume Western numbering from the translation's label.
  */
-export function getRussianNumbering(db: initSqlJs.Database): boolean {
+export function getRussianNumbering(db: initSqlJs.Database): boolean | undefined {
 	let stmt;
 	try {
 		stmt = db.prepare(`SELECT value FROM info WHERE name = 'russian_numbering'`);
-		let result = false;
-		if (stmt.step()) {
-			const row = stmt.getAsObject() as Record<string, unknown>;
-			result = row.value === 'true';
-		}
-		return result;
-	} catch (error) {
-		console.error('Error reading russian_numbering flag:', error);
-		return false;
+		if (!stmt.step()) return undefined;
+		const value = String(stmt.get()[0]).trim().toLowerCase();
+		if (value === 'true' || value === '1') return true;
+		if (value === 'false' || value === '0') return false;
+		return undefined;
+	} catch {
+		return undefined;
 	} finally {
 		if (stmt) stmt.free();
 	}

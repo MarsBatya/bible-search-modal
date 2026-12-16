@@ -1,8 +1,9 @@
 /**
  * Versification mapping between the standard/Western verse numbering (used
  * by KJV and most non-Russian translations) and the Synodal/Russian
- * numbering (used by RST and other Orthodox-tradition translations), for
- * the three books where they diverge: Psalms, Job, and Song of Solomon.
+ * numbering (used by RST and other Orthodox-tradition translations).
+ * Psalms, Job and Song use the chapter-group model below. Other changes
+ * verified for the supplied editions are listed in EDITION_SHIFTS.
  *
  * Background: MyBible-format modules (the format these .sqlite3 databases
  * use) flag this via the `russian_numbering` field in their `info` table.
@@ -266,22 +267,86 @@ function groupOffset(westernCounts: number[], synodalCounts: number[], group: Ch
 }
 
 /**
- * Convert a (chapter, verse) reference between the standard/Western and
- * Synodal/Russian numbering systems for the given book.
- *
- * Returns the reference unchanged if the two sides use the same numbering,
- * or if the book isn't one of the three affected (only Psalms, Job, and
- * Song of Solomon differ). Returns null if there's no counterpart verse in
- * the target numbering (e.g. a Synodal superscription verse that KJV has
- * no separate verse for).
+ * Additional correspondences verified against the KJV+ / RST+ modules
+ * (text and Strong's numbers). A run maps consecutive verses, not whole
+ * chapters inferred from lengths. Overlapping runs encode split/merged
+ * verses: when only one counterpart can be displayed, use the first one.
+ * Chapter sizes are compatibility checks, never the source of a shift.
  */
+interface EditionShift {
+	chapters: [chapter: number, westernSize: number, synodalSize: number][];
+	runs: [westernChapter: number, westernStart: number, synodalChapter: number, synodalStart: number, length: number][];
+}
+
+export const EDITION_SHIFTS: Partial<Record<number, EditionShift>> = {
+	30: { // Leviticus
+		chapters: [[14, 57, 56]],
+		runs: [[14, 55, 14, 55, 1], [14, 56, 14, 55, 2]],
+	},
+	40: { // Numbers
+		chapters: [[12, 16, 15], [13, 33, 34], [29, 40, 39], [30, 16, 17]],
+		runs: [[12, 16, 13, 1, 1], [13, 1, 13, 2, 33], [29, 40, 30, 1, 1], [30, 1, 30, 2, 16]],
+	},
+	60: { // Joshua
+		chapters: [[5, 15, 16], [6, 27, 26]],
+		runs: [[6, 1, 5, 16, 1], [6, 2, 6, 1, 26]],
+	},
+	90: { // 1 Samuel
+		chapters: [[20, 42, 43], [23, 29, 28], [24, 22, 23]],
+		runs: [[20, 42, 20, 42, 1], [20, 42, 20, 43, 1], [23, 29, 24, 1, 1], [24, 1, 24, 2, 22]],
+	},
+	250: { // Ecclesiastes
+		chapters: [[4, 16, 17], [5, 20, 19]],
+		runs: [[5, 1, 4, 17, 1], [5, 2, 5, 1, 19]],
+	},
+	290: { // Isaiah
+		chapters: [[3, 26, 25]],
+		runs: [[3, 19, 3, 19, 1], [3, 20, 3, 19, 7]],
+	},
+	340: { // Daniel
+		chapters: [[3, 30, 33], [4, 37, 34]],
+		runs: [[4, 1, 3, 31, 3], [4, 4, 4, 1, 34]],
+	},
+	350: { // Hosea
+		chapters: [[13, 16, 15], [14, 9, 10]],
+		runs: [[13, 16, 14, 1, 1], [14, 1, 14, 2, 9]],
+	},
+	390: { // Jonah
+		chapters: [[1, 17, 16], [2, 10, 11]],
+		runs: [[1, 17, 2, 1, 1], [2, 1, 2, 2, 10]],
+	},
+	510: { // Acts
+		chapters: [[19, 41, 40]],
+		runs: [[19, 40, 19, 40, 1], [19, 41, 19, 40, 1]],
+	},
+	520: { // Romans: the doxology appears at the end of chapter 14 in RST.
+		chapters: [[14, 23, 26], [16, 27, 24]],
+		runs: [[16, 25, 14, 24, 3]],
+	},
+	540: { // 2 Corinthians
+		chapters: [[11, 33, 32], [13, 14, 13]],
+		runs: [[11, 32, 11, 32, 1], [11, 33, 11, 32, 1], [13, 12, 13, 12, 1], [13, 13, 13, 12, 2]],
+	},
+	710: { // 3 John
+		chapters: [[1, 14, 15]],
+		runs: [[1, 14, 1, 14, 1], [1, 14, 1, 15, 1]],
+	},
+};
+
+/** Convert between Western and Synodal coordinates, or omit an uncertain match. */
 export function convertVersification(
 	bookNumber: number,
 	chapter: number,
 	verse: number,
-	fromRussianNumbering: boolean,
-	toRussianNumbering: boolean
+	fromRussianNumbering: boolean | undefined,
+	toRussianNumbering: boolean | undefined
 ): { chapter: number; verse: number } | null {
+	const shift = EDITION_SHIFTS[bookNumber];
+	if (fromRussianNumbering === undefined || toRussianNumbering === undefined) {
+		// Missing metadata is not evidence that the file is Western.
+		return WESTERN_VERSE_COUNTS[bookNumber] || shift?.chapters.some(([c]) => c === chapter)
+			? null : { chapter, verse };
+	}
 	if (fromRussianNumbering === toRussianNumbering) {
 		return { chapter, verse };
 	}
@@ -299,7 +364,15 @@ export function convertVersification(
 	const westernCounts = WESTERN_VERSE_COUNTS[bookNumber];
 	const synodalCounts = SYNODAL_VERSE_COUNTS[bookNumber];
 	if (!westernCounts || !synodalCounts) {
-		// Not one of the three affected books
+		if (shift) {
+			for (const [wc, wv, sc, sv, length] of shift.runs) {
+				const offset = verse - (fromRussianNumbering ? sv : wv);
+				if (chapter !== (fromRussianNumbering ? sc : wc) || offset < 0 || offset >= length) continue;
+				return fromRussianNumbering
+					? { chapter: wc, verse: wv + offset }
+					: { chapter: sc, verse: sv + offset };
+			}
+		}
 		return { chapter, verse };
 	}
 

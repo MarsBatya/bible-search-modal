@@ -64,7 +64,7 @@ export async function coordinateSearch(
 	try {
 		// Pagination may have completed while the counterpart was loading.
 		const results = getCurrentResults?.() ?? primaryResult.results;
-		const enriched = { ...primaryResult, results, parallelResults: getParallelVerses(results, other) };
+		const enriched = { ...primaryResult, results, parallelResults: getParallelVerses(results, primary, other) };
 		if (isCurrent()) onParallel(enriched);
 	} catch (error) {
 		// The primary result is already usable; a counterpart failure is optional.

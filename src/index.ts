@@ -19,11 +19,11 @@ export type {
 } from './types';
 export type { DatabaseStatus, DatabaseStatusState } from './database/status';
 
-// Versification (KJV ⇄ RST mapping for Psalms, Job, Song of Solomon)
+// Versification (KJV ⇄ RST)
 export { convertVersification } from './utils/versification';
 
 // Search & Reference Parsing
-export { search } from './search/engine';
+export { search, getParallelVerses } from './search/engine';
 export {
 	parseReference,
 	looksLikeReference,

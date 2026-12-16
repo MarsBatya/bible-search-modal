@@ -505,9 +505,13 @@ export class BibleSearchModal extends Modal {
 
 	private async restoreParallelResults(requestId: number, source: Translation): Promise<void> {
 		try {
-			const other = await this.plugin.getDbEngine().ensureDb(source === 'KJV' ? 'RST' : 'KJV', 5000);
-			if (!this.isCurrent(requestId) || !other?.isLoaded) return;
-			this.parallelResults = getParallelVerses(this.currentResults, other);
+			const engine = this.plugin.getDbEngine();
+			const [primary, other] = await Promise.all([
+				engine.ensureDb(source, 5000),
+				engine.ensureDb(source === 'KJV' ? 'RST' : 'KJV', 5000),
+			]);
+			if (!this.isCurrent(requestId) || !primary?.isLoaded || !other?.isLoaded) return;
+			this.parallelResults = getParallelVerses(this.currentResults, primary, other);
 			this.attachParallelResults();
 		} catch (error) {
 			console.debug('Parallel lookup failed:', error);

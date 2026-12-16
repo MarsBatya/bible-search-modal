@@ -84,9 +84,6 @@ export interface DatabaseInstance {
 	db: initSqlJs.Database;
 	translation: Translation;
 	isLoaded: boolean;
-	// From the module's `info` table (`russian_numbering`): true when this
-	// translation numbers Psalms/Job/Song of Solomon chapters and verses
-	// using the Orthodox/Synodal tradition instead of the standard/Western
-	// one. See utils/versification.ts.
-	russianNumbering: boolean;
+	// Missing or unrecognized metadata is not the same as explicit Western numbering.
+	russianNumbering: boolean | undefined;
 }

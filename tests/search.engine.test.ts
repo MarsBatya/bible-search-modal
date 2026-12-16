@@ -27,6 +27,46 @@ describe('Search Engine', () => {
 		closeDatabase(rstDb);
 	});
 
+	describe('edition-aware pairing', () => {
+		it.each([
+			['Num', 12, 16, 13, 1], ['Num', 13, 1, 13, 2], ['Num', 30, 16, 30, 17],
+			['Josh', 6, 1, 5, 16], ['1Sam', 24, 1, 24, 2], ['Eccl', 5, 1, 4, 17],
+			['Isa', 3, 26, 3, 25], ['Dan', 4, 1, 3, 31], ['Dan', 4, 37, 4, 34],
+			['Hos', 13, 16, 14, 1], ['Jonah', 1, 17, 2, 1], ['Jonah', 2, 1, 2, 2],
+			['Jonah', 2, 10, 2, 11], ['Rom', 16, 25, 14, 24], ['Rom', 16, 27, 14, 26],
+			['Lev', 14, 57, 14, 56], ['2Cor', 13, 14, 13, 13],
+		] as const)('maps %s %i:%i in both directions', async (book, wc, wv, sc, sv) => {
+			const forward = await search(`${book} ${wc}:${wv}`, kjvDb, rstDb, true);
+			expect(forward.parallelResults?.[0]).toMatchObject({ chapter: sc, verse: sv, translation: 'RST' });
+			const reverse = await search(`${book} ${sc}:${sv}`, kjvDb, rstDb, true, 0, { translation: 'RST' });
+			expect(reverse.parallelResults?.[0]).toMatchObject({ chapter: wc, verse: wv, translation: 'KJV' });
+		});
+
+		it('pairs the actual Jonah prayer, not just another existing verse', async () => {
+			const result = await search('Jonah 2:1', kjvDb, rstDb, true);
+			expect(result.results[0]?.text).toContain('prayed');
+			expect(result.parallelResults?.[0]?.text).toContain('помолился');
+		});
+
+		it('uses the source flag rather than the translation label', async () => {
+			const western = { ...kjvDb, translation: 'RST' as const };
+			const result = await search('Пс 12:6', kjvDb, western, true);
+			expect(result.parallelResults?.[0]).toMatchObject({ chapter: 12, verse: 6 });
+		});
+
+		it('hides uncertain counterparts for unknown numbering or an incompatible chapter layout', async () => {
+			for (const russianNumbering of [undefined, true]) {
+				// Reuse a Western module in the RST slot, without or with incorrect metadata.
+				const other = { ...kjvDb, translation: 'RST' as const, russianNumbering };
+				const result = await search('Jonah 2:1', kjvDb, other, true);
+				expect(result.results).toHaveLength(1);
+				expect(result.parallelResults).toEqual([undefined]);
+				const unaffected = await search('John 3:16', kjvDb, other, true);
+				expect(unaffected.parallelResults?.[0]).toMatchObject({ chapter: 3, verse: 16 });
+			}
+		});
+	});
+
 	describe('input validation', () => {
 		it('should reject an empty query', async () => {
 			await expect(search('', kjvDb, rstDb)).rejects.toThrow('Search query cannot be empty');

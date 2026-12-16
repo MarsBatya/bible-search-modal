@@ -24,6 +24,20 @@ describe('convertVersification()', () => {
 		});
 	});
 
+	describe('edition-specific splits and merges', () => {
+		it.each([
+			[30, 14, 55], [290, 3, 19], [510, 19, 40], [540, 11, 32], [540, 13, 12],
+		])('maps both halves of a merged RST verse (book %i, %i:%i)', (book, chapter, verse) => {
+			expect(convertVersification(book, chapter, verse + 1, false, true)).toEqual({ chapter, verse });
+			expect(convertVersification(book, chapter, verse, true, false)).toEqual({ chapter, verse });
+		});
+
+		it.each([[90, 20, 42], [710, 1, 14]])('keeps the first RST segment for book %i', (book, chapter, verse) => {
+			expect(convertVersification(book, chapter, verse, false, true)).toEqual({ chapter, verse });
+			expect(convertVersification(book, chapter, verse + 1, true, false)).toEqual({ chapter, verse });
+		});
+	});
+
 	describe('Psalms - known correspondence points', () => {
 		it('should map KJV Psalm 23 (Shepherd psalm) to RST Psalm 22', () => {
 			const result = convertVersification(BOOK_MAPPINGS.PSALMS, 23, 1, false, true);

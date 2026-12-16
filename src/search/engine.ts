@@ -8,7 +8,7 @@ import {
 } from '../types';
 import { detectLanguage } from '../utils/language';
 import { parseReference, splitKeywords } from './parser';
-import { convertVersification } from '../utils/versification';
+import { convertVersification, EDITION_SHIFTS } from '../utils/versification';
 import { debug } from '../utils/logger';
 import {
 	getVerse,
@@ -175,39 +175,54 @@ function resolveOtherDb(
 	return selectedDb.translation === 'KJV' ? rstDb : kjvDb;
 }
 
-/**
- * Find a verse's counterpart in the other translation, accounting for the
- * Psalms/Job/Song of Solomon numbering difference between the Western and
- * Synodal (Russian Orthodox) traditions (see utils/versification.ts).
- * Returns undefined if no counterpart verse exists.
- */
-function getParallelVerse(
-	verse: Verse,
-	otherDb: DatabaseInstance,
-	lookup: ReturnType<typeof createVerseLookup>
-): Verse | undefined {
-	const mapped = convertVersification(
-		verse.book_number,
-		verse.chapter,
-		verse.verse,
-		verse.translation === 'RST',
-		otherDb.russianNumbering
-	);
-	if (!mapped) {
-		return undefined;
+// The MyBible flag alone does not guarantee the extra KJV+/RST+ chapter
+// boundaries. Check the affected book once per database before using them.
+const layoutCache = new WeakMap<DatabaseInstance, Map<number, boolean>>();
+
+function matchesEdition(db: DatabaseInstance, book: number): boolean {
+	const shift = EDITION_SHIFTS[book];
+	if (!shift) return true;
+	if (db.russianNumbering === undefined) return false;
+	const cache = layoutCache.get(db) ?? new Map<number, boolean>();
+	const known = cache.get(book);
+	if (known !== undefined) return known;
+	const stmt = db.db.prepare(`
+		SELECT count(*), min(verse), max(verse) FROM verses WHERE book_number = ? AND chapter = ?
+	`);
+	try {
+		const matches = shift.chapters.every(([chapter, western, synodal]) => {
+			const expected = db.russianNumbering ? synodal : western;
+			stmt.bind([book, chapter]);
+			if (!stmt.step()) return false;
+			const [count, first, last] = stmt.get();
+			stmt.reset();
+			return count === expected && first === 1 && last === expected;
+		});
+		cache.set(book, matches);
+		layoutCache.set(db, cache);
+		return matches;
+	} finally {
+		stmt.free();
 	}
-	return lookup.get(verse.book_number, mapped.chapter, mapped.verse);
 }
 
 /**
- * Find the counterpart of each verse in `verses` within `otherDb`, in the
- * same order - index-aligned with `verses` (see SearchResult.parallelResults).
- * One prepared statement is shared across the whole batch.
+ * Shared plugin/CLI pairing. Keep absent or uncertain matches as empty slots
+ * so later verses remain aligned with the primary results.
  */
-export function getParallelVerses(verses: Verse[], otherDb: DatabaseInstance): (Verse | undefined)[] {
-	const lookup = createVerseLookup(otherDb);
+export function getParallelVerses(
+	verses: Verse[], source: DatabaseInstance, target: DatabaseInstance
+): (Verse | undefined)[] {
+	const lookup = createVerseLookup(target);
 	try {
-		return verses.map((verse) => getParallelVerse(verse, otherDb, lookup));
+		return verses.map(({ book_number: book, chapter, verse }) => {
+			const mapped = convertVersification(book, chapter, verse, source.russianNumbering, target.russianNumbering);
+			if (!mapped) return undefined;
+			if (source.russianNumbering !== target.russianNumbering
+				&& EDITION_SHIFTS[book]?.chapters.some(([c]) => c === chapter)
+				&& (!matchesEdition(source, book) || !matchesEdition(target, book))) return undefined;
+			return lookup.get(book, mapped.chapter, mapped.verse);
+		});
 	} finally {
 		lookup.free();
 	}
@@ -269,7 +284,7 @@ function addressSearch(
 		const otherDb = resolveOtherDb(selectedDb, rstDb, kjvDb);
 		debug(`[Parallel] Looking for parallel in: ${selectedDb.translation === 'KJV' ? 'RST' : 'KJV'}, loaded=${otherDb?.isLoaded}`);
 		if (otherDb?.isLoaded) {
-			parallelResults = getParallelVerses(results, otherDb);
+			parallelResults = getParallelVerses(results, selectedDb, otherDb);
 		}
 	}
 
@@ -306,7 +321,7 @@ async function keywordSearch(
 	if (showParallel && results.length > 0) {
 		const otherDb = resolveOtherDb(selectedDb, rstDb, kjvDb);
 		if (otherDb && otherDb.isLoaded) {
-			parallelResults = getParallelVerses(results, otherDb);
+			parallelResults = getParallelVerses(results, selectedDb, otherDb);
 		}
 	}
 
