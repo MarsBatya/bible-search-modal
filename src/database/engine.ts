@@ -1,6 +1,7 @@
 import { requestUrl, Notice, Vault } from 'obsidian';
 import initSqlJs from 'sql.js';
 import { DatabaseInstance, Translation } from '../types';
+import { ALL_BOOKS } from '../utils/book-mappings';
 import { getWasmBinary } from './wasm-loader';
 import { getRussianNumbering } from './queries';
 import { disposeSearchCorpus } from './corpus';
@@ -78,6 +79,25 @@ export class DatabaseEngine {
 			} finally {
 				stmt.free();
 			}
+
+			// A count of 66 alone also accepts sequential IDs 1–66, for which
+			// parser lookups like John (500) silently return the wrong result.
+			const books = db.exec('SELECT book_number FROM books ORDER BY book_number')[0]?.values;
+			if (!books || ALL_BOOKS.some((id, i) => books[i]?.[0] !== id)) {
+				throw new Error('Unsupported book IDs. Expected the 66 canonical MyBible book numbers.');
+			}
+			const invalid = db.exec(`
+				SELECT 1 FROM verses v LEFT JOIN books b ON b.book_number = v.book_number
+				WHERE b.book_number IS NULL OR typeof(v.book_number) <> 'integer'
+					OR typeof(v.chapter) <> 'integer' OR v.chapter < 1
+					OR typeof(v.verse) <> 'integer' OR v.verse < 1
+					OR typeof(v.text) <> 'text' OR trim(v.text, char(9,10,13,32)) = ''
+				LIMIT 1
+			`);
+			if (invalid.length) throw new Error('Invalid verse reference or empty text in Bible database.');
+			if (db.exec(`
+				SELECT 1 FROM verses GROUP BY book_number, chapter, verse HAVING count(*) > 1 LIMIT 1
+			`).length) throw new Error('Duplicate verse reference in Bible database.');
 
 			return {
 				db,
@@ -424,8 +444,10 @@ export class DatabaseEngine {
 			// Validation and replacement are shared with local imports.
 			const instance = await this.installDatabase(translation, sqlJs, arrayBuffer);
 
-			new Notice(`${translation} database downloaded and cached successfully`);
-			debug(`[DB] Successfully downloaded and cached ${translation} database`);
+			if (!this.disposed) {
+				new Notice(`${translation} database downloaded and cached successfully`);
+				debug(`[DB] Successfully downloaded and cached ${translation} database`);
+			}
 
 			return instance;
 		} catch (error) {
@@ -519,8 +541,13 @@ export class DatabaseEngine {
 		try {
 			this.assertActive();
 			temporary = this.createValidatedInstance(sqlJs, translation, new Uint8Array(data));
-			await this.persistDatabaseFile(translation, data);
-			this.assertActive();
+			const committed = await this.persistDatabaseFile(translation, data);
+			if (this.disposed) {
+				if (!committed) throw new Error('Database engine has been disposed');
+				// Disk replacement already committed before dispose was observed:
+				// do not report a failed write or publish an in-memory handle.
+				return temporary;
+			}
 
 			const old = this.databases.get(translation);
 			this.databases.set(translation, temporary);
@@ -541,8 +568,11 @@ export class DatabaseEngine {
 		}
 	}
 
-	/** Write `data` to the canonical path, preserving the previous file on failure. */
-	private async persistDatabaseFile(translation: Translation, data: ArrayBuffer): Promise<void> {
+	/**
+	 * Write `data` to the canonical path, preserving the previous file on failure.
+	 * Returns `true` once the canonical path on disk has been committed to `data`.
+	 */
+	private async persistDatabaseFile(translation: Translation, data: ArrayBuffer): Promise<boolean> {
 		const adapter = this.vault.adapter;
 		const filePath = `${this.pluginDataDir}${CANONICAL_DATABASE_FILES[translation]}`;
 		const temporaryPath = `${filePath}.tmp`;
@@ -568,13 +598,14 @@ export class DatabaseEngine {
 			try {
 				this.assertActive();
 				await adapter.writeBinary(filePath, data);
+				this.assertActive();
 			} catch (error) {
 				if (previous) {
 					await adapter.writeBinary(filePath, previous).catch(() => undefined);
 				}
 				throw error;
 			}
-			return;
+			return true;
 		}
 
 		const exists = (adapter as unknown as { exists?: (path: string) => Promise<boolean> }).exists;
@@ -594,6 +625,7 @@ export class DatabaseEngine {
 					await this.safeRemove(backupPath);
 					await rename.call(adapter, filePath, backupPath);
 					movedAside = true;
+					this.assertActive();
 				}
 				await rename.call(adapter, temporaryPath, filePath);
 			} catch (error) {
@@ -608,6 +640,7 @@ export class DatabaseEngine {
 			}
 
 			if (movedAside) await this.safeRemove(backupPath);
+			return true;
 		} finally {
 			await this.safeRemove(temporaryPath);
 		}

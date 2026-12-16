@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import initSqlJs from 'sql.js';
+import { ALL_BOOKS } from '../src/utils/book-mappings';
 import fs from 'node:fs/promises';
 
 const { requestUrlMock, getWasmBinaryMock } = vi.hoisted(() => ({
@@ -76,9 +77,9 @@ describe('DatabaseEngine local import and replacement', () => {
 		db.run('CREATE TABLE verses (book_number INTEGER, chapter INTEGER, verse INTEGER, text TEXT)');
 		db.run('CREATE TABLE info (name TEXT, value TEXT)');
 		const insertBook = db.prepare('INSERT INTO books VALUES (?, ?, ?)');
-		for (let book = 1; book <= 66; book++) insertBook.run([book, `B${book}`, `Book ${book}`]);
+		for (const book of ALL_BOOKS) insertBook.run([book, `B${book}`, `Book ${book}`]);
 		insertBook.free();
-		db.run('INSERT INTO verses VALUES (1, 1, 1, ?)', [verseText]);
+		db.run('INSERT INTO verses VALUES (10, 1, 1, ?)', [verseText]);
 		const bytes = db.export();
 		db.close();
 		return bytes;
@@ -98,6 +99,30 @@ describe('DatabaseEngine local import and replacement', () => {
 		expect(engine.getStatus('RST').state).toBe('ready');
 		expect(files.has(`${DIR}${CANONICAL_DATABASE_FILES.KJV}`)).toBe(true);
 		expect(files.has(`${DIR}${CANONICAL_DATABASE_FILES.RST}`)).toBe(true);
+		engine.dispose();
+	});
+
+	it.each([
+		['noncanonical IDs', 'UPDATE books SET book_number = 43 WHERE book_number = 500'],
+		['orphan verses', 'UPDATE verses SET book_number = 999'],
+		['invalid chapter', 'UPDATE verses SET chapter = 0'],
+		['fractional verse', 'UPDATE verses SET verse = 1.5'],
+		['blank text', "UPDATE verses SET text = '  '"],
+		['duplicate references', 'INSERT INTO verses SELECT * FROM verses'],
+	])('rejects %s before touching the previous file or handle', async (_label, sql) => {
+		const original = validDatabase('original');
+		const db = new SQL.Database(original);
+		db.run(sql);
+		const invalid = db.export();
+		db.close();
+		const path = DIR + CANONICAL_DATABASE_FILES.KJV;
+		const { engine, adapter, files } = makeAdapter({ [path]: original });
+		const active = await engine.loadDb('KJV');
+		expect(active?.isLoaded).toBe(true);
+		await expect(engine.importDb('KJV', invalid)).rejects.toThrow(/book IDs|verse reference/);
+		expect(adapter.writeBinary).not.toHaveBeenCalled();
+		expect(engine.getDb('KJV')).toBe(active);
+		expect(files.get(path)).toEqual(toArrayBuffer(original));
 		engine.dispose();
 	});
 
@@ -250,5 +275,61 @@ describe('DatabaseEngine local import and replacement', () => {
 		expect(await engine.loadDb('KJV')).not.toBeNull();
 		expect(files.get(path)).toEqual(toArrayBuffer(original));
 		engine.dispose();
+	});
+
+	it('restores the previous database when disposed during backup rename', async () => {
+		const path = `${DIR}${CANONICAL_DATABASE_FILES.KJV}`;
+		const original = validDatabase('old');
+		const replacement = validDatabase('new');
+		const { engine, adapter, files } = makeAdapter({ [path]: original });
+		await engine.loadDb('KJV');
+		const realRename = adapter.rename.getMockImplementation()!;
+		let finishBackup!: () => void;
+		adapter.rename.mockImplementationOnce(
+			(from: string, to: string) =>
+				new Promise<void>((resolve) => {
+					finishBackup = () => void realRename(from, to).then(resolve);
+				})
+		);
+
+		const importing = engine.importDb('KJV', replacement);
+		await vi.waitFor(() => expect(adapter.rename).toHaveBeenCalledWith(path, `${path}.bak`));
+		engine.dispose();
+		finishBackup();
+
+		await expect(importing).rejects.toThrow('disposed');
+		expect(files.get(path)).toEqual(toArrayBuffer(original));
+		expect(files.has(`${path}.tmp`)).toBe(false);
+		expect(files.has(`${path}.bak`)).toBe(false);
+	});
+
+	it('does not report failure when disposed after the replacement file commits on disk', async () => {
+		const path = `${DIR}${CANONICAL_DATABASE_FILES.KJV}`;
+		const original = validDatabase('old');
+		const replacement = validDatabase('new');
+		const { engine, adapter, files } = makeAdapter({ [path]: original });
+		await engine.loadDb('KJV');
+		const realRename = adapter.rename.getMockImplementation()!;
+		let finishCommit!: () => void;
+		adapter.rename
+			.mockImplementationOnce(realRename)
+			.mockImplementationOnce(
+				(from: string, to: string) =>
+					new Promise<void>((resolve) => {
+						finishCommit = () => void realRename(from, to).then(resolve);
+					})
+			);
+
+		const importing = engine.importDb('KJV', replacement);
+		await vi.waitFor(() => expect(adapter.rename).toHaveBeenCalledTimes(2));
+		engine.dispose();
+		finishCommit();
+
+		const tempHandle = await importing;
+		expect(() => tempHandle.db.exec('SELECT 1')).toThrow();
+		expect(engine.getDb('KJV')).toBeUndefined();
+		expect(files.get(path)).toEqual(toArrayBuffer(replacement));
+		expect(files.has(`${path}.tmp`)).toBe(false);
+		expect(files.has(`${path}.bak`)).toBe(false);
 	});
 });

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import initSqlJs from 'sql.js';
+import { ALL_BOOKS } from '../src/utils/book-mappings';
 
 const { requestUrlMock, getWasmBinaryMock } = vi.hoisted(() => ({
 	requestUrlMock: vi.fn(),
@@ -29,11 +30,11 @@ describe('DatabaseEngine downloaded database validation', () => {
 		db.run('CREATE TABLE verses (book_number INTEGER, chapter INTEGER, verse INTEGER, text TEXT)');
 		db.run('CREATE TABLE info (name TEXT, value TEXT)');
 		const insertBook = db.prepare('INSERT INTO books VALUES (?, ?, ?)');
-		for (let book = 1; book <= 66; book++) {
+		for (const book of ALL_BOOKS) {
 			insertBook.run([book, `B${book}`, `Book ${book}`]);
 		}
 		insertBook.free();
-		db.run("INSERT INTO verses VALUES (1, 1, 1, 'In the beginning')");
+		db.run("INSERT INTO verses VALUES (10, 1, 1, 'In the beginning')");
 		validDbBytes = db.export();
 		db.close();
 
