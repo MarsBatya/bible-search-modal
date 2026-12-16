@@ -96,7 +96,7 @@ export const CYRILLIC_PATTERN = /[а-яёА-ЯЁ]/;
  *
  * Book name can contain:
  * - Letters (Latin and Cyrillic)
- * - Numbers (for "1 John", "2 Peter", etc.)
+ * - An optional leading ordinal (for "1 John", "2 Peter", etc.)
  * - Spaces, hyphens, and dots (for multi-word names like "1-я Царств", "Ин.")
  */
-export const REFERENCE_PATTERN = /^((?:\d+(?:-[а-яёА-ЯЁa-zA-Z]+)?\s*)?[а-яёА-ЯЁa-zA-Z][а-яёА-ЯЁa-zA-Z0-9\s.-]*?)\s+(\d+)(?:[: ](\d+(?:-\d+)?)?)?$/;
+export const REFERENCE_PATTERN = /^((?:[1-4](?:-[а-яёА-ЯЁa-zA-Z]+)?\s*)?[а-яёА-ЯЁa-zA-Z][а-яёА-ЯЁa-zA-Z\s.-]*?)\s+(\d+)(?:(?:\s*:\s*|\s+)(\d+(?:-\d+)?))?$/;

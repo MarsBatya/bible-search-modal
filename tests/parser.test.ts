@@ -15,6 +15,35 @@ import { BOOK_MAPPINGS } from '../src/utils/book-mappings';
 
 describe('Bible Reference Parser', () => {
 	describe('parseReference()', () => {
+		it.each(['John 3  16', 'John 3\t16', 'John 3\u00a016', 'John  3 : 16'])(
+			'keeps the chapter and verse separate in %s', (query) => {
+				expect(parseReference(query)).toMatchObject({ book_number: 500, chapter: 3, verseStart: 16 });
+			}
+		);
+
+		it.each([
+			['1 Jn 1:1', BOOK_MAPPINGS.FIRST_JOHN],
+			['2 Jn 1:1', BOOK_MAPPINGS.SECOND_JOHN],
+			['3 Jn 1:1', BOOK_MAPPINGS.THIRD_JOHN],
+			['2 Kgs 1:1', BOOK_MAPPINGS.SECOND_KINGS],
+			['1 Jn. 1:1', BOOK_MAPPINGS.FIRST_JOHN],
+			['2Ин 1:1', BOOK_MAPPINGS.SECOND_JOHN],
+		])('allows ordinal spacing in exact book aliases: %s', (query, book) => {
+			expect(parseReference(query)).toMatchObject({ book_number: book, chapter: 1, verseStart: 1 });
+		});
+
+		it('normalizes ranges without dropping the book ordinal', () => {
+			expect(parseReference('1 John  2  3 – 5')).toMatchObject({
+				book_number: BOOK_MAPPINGS.FIRST_JOHN, chapter: 2, verseStart: 3, verseEnd: 5,
+			});
+		});
+
+		it.each(['love 1', 'вера 1', 'Jo 1', 'John 3 16 17', '4 John 1:1'])(
+			'does not guess a book or absorb an extra number in %s', (query) => {
+				expect(parseReference(query)).toBeNull();
+			}
+		);
+
 		it('should parse a single verse reference', () => {
 			const result = parseReference('John 3:16');
 			expect(result).not.toBeNull();
