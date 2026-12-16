@@ -171,37 +171,37 @@
 	display: none;
 }
 
-.multiselect-count {
+.bible-search-modal .multiselect-count {
 	font-size: 13px;
 	color: var(--text-muted);
 }
 
-.multiselect-actions {
+.bible-search-modal .multiselect-actions {
 	display: flex;
 	gap: 8px;
 }
 
 /* Results Container */
-.results-container {
+.bible-search-modal .results-container {
 	max-height: 400px;
 	overflow-y: auto;
 	padding: 8px;
 }
 
-.verses-list {
+.bible-search-modal .verses-list {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
 }
 
-.search-truncation-message {
+.bible-search-modal .search-truncation-message {
 	padding: 8px 4px;
 	color: var(--text-muted);
 	font-size: 12px;
 	text-align: center;
 }
 
-.search-more-results {
+.bible-search-modal .search-more-results {
 	padding: 8px 4px;
 	text-align: center;
 }
@@ -233,46 +233,46 @@
 }
 
 /* Verse blocks (main and parallel) */
-.verse-block {
+.bible-search-modal .verse-block {
 	margin-bottom: 12px;
 	padding: 8px;
 	border-radius: 3px;
 	transition: all 0.2s ease;
 }
 
-.verse-block:last-child {
+.bible-search-modal .verse-block:last-child {
 	margin-bottom: 0;
 }
 
-.main-verse {
+.bible-search-modal .main-verse {
 	cursor: pointer;
 	touch-action: manipulation;
 }
 
-.main-verse:hover {
+.bible-search-modal .main-verse:hover {
 	background-color: var(--background-modifier-hover);
 }
 
 /* Multi-select: checked verse blocks and their checkbox indicator */
-.verse-block.checked {
+.bible-search-modal .verse-block.checked {
 	background-color: var(--background-modifier-active-hover);
 	outline: 1px solid var(--interactive-accent);
 }
 
 /* The primary or parallel verse currently reached by keyboard navigation */
-.verse-block.active-verse {
+.bible-search-modal .verse-block.active-verse {
 	background-color: var(--background-modifier-active-hover);
 	outline: 2px solid var(--text-accent);
 	outline-offset: 1px;
 }
 
-.verse-block:focus-visible,
-.verse-block:focus-within {
+.bible-search-modal .verse-block:focus-visible,
+.bible-search-modal .verse-block:focus-within {
 	outline: 2px solid var(--text-accent);
 	outline-offset: 1px;
 }
 
-.verse-checkbox {
+.bible-search-modal .verse-checkbox {
 	position: relative;
 	display: flex;
 	align-items: center;
@@ -286,16 +286,16 @@
 	border-radius: 4px;
 }
 
-.verse-checkbox:focus-within {
+.bible-search-modal .verse-checkbox:focus-within {
 	outline: 2px solid var(--text-accent);
 	outline-offset: 1px;
 }
 
-.verse-checkbox.checked {
+.bible-search-modal .verse-checkbox.checked {
 	color: var(--text-accent);
 }
 
-.verse-checkbox-input {
+.bible-search-modal .verse-checkbox-input {
 	position: absolute;
 	inset: 0;
 	width: 100%;
@@ -305,7 +305,7 @@
 	cursor: pointer;
 }
 
-.verse-checkbox-icon {
+.bible-search-modal .verse-checkbox-icon {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -322,11 +322,11 @@
 /* Verses inserted into a note earlier this session - a subtle tint so it's
    scannable across a whole results list, not just when hovering to spot the
    badge. Deliberately understated: it's a reminder, not a warning. */
-.verse-block.pasted {
+.bible-search-modal .verse-block.pasted {
 	background-color: rgba(100, 200, 130, 0.08);
 }
 
-.verse-pasted-badge {
+.bible-search-modal .verse-pasted-badge {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -334,7 +334,7 @@
 	flex-shrink: 0;
 }
 
-.parallel-verse {
+.bible-search-modal .parallel-verse {
 	padding-top: 12px;
 	border-top: 1px solid var(--divider-color);
 	cursor: pointer;
@@ -345,19 +345,19 @@
 	padding-left: 12px;
 }
 
-.parallel-verse:hover {
+.bible-search-modal .parallel-verse:hover {
 	opacity: 1;
 	background-color: var(--background-modifier-hover);
 	border-left-color: var(--interactive-accent);
 }
 
-.verse-reference.parallel {
+.bible-search-modal .verse-reference.parallel {
 	margin-top: 8px;
 	margin-bottom: 6px;
 }
 
 /* Verse Reference */
-.verse-reference {
+.bible-search-modal .verse-reference {
 	display: flex;
 	gap: 8px;
 	align-items: center;
@@ -369,7 +369,7 @@
 /* Per-verse actions (copy, expand to chapter) - pushed to the right edge of
    the reference row, dimmed until the row is hovered so they don't compete
    with the reference/translation badge for attention */
-.verse-actions {
+.bible-search-modal .verse-actions {
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -378,14 +378,14 @@
 	transition: opacity 0.15s ease;
 }
 
-.bible-verse-result:hover .verse-actions,
-.bible-verse-result:focus-within .verse-actions,
-.verse-block.active-verse .verse-actions {
+.bible-search-modal .bible-verse-result:hover .verse-actions,
+.bible-search-modal .bible-verse-result:focus-within .verse-actions,
+.bible-search-modal .verse-block.active-verse .verse-actions {
 	opacity: 1;
 }
 
-.verse-action-copy,
-.verse-action-expand {
+.bible-search-modal .verse-action-copy,
+.bible-search-modal .verse-action-expand {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -393,16 +393,16 @@
 	touch-action: manipulation;
 }
 
-.bible-verse-result.selected .verse-actions {
+.bible-search-modal .bible-verse-result.selected .verse-actions {
 	opacity: 1;
 }
 
-.verse-ref {
+.bible-search-modal .verse-ref {
 	font-size: 14px;
 }
 
 /* Translation Badge */
-.translation-badge {
+.bible-search-modal .translation-badge {
 	display: inline-block;
 	padding: 2px 6px;
 	border-radius: 3px;
@@ -413,29 +413,29 @@
 	color: var(--text-muted);
 }
 
-.translation-badge.kjv {
+.bible-search-modal .translation-badge.kjv {
 	background-color: #e8f4f8;
 	color: #0066cc;
 }
 
-.translation-badge.rst {
+.bible-search-modal .translation-badge.rst {
 	background-color: #f0e8f8;
 	color: #6600cc;
 }
 
 /* Dark theme */
-.theme-dark .translation-badge.kjv {
+.theme-dark .bible-search-modal .translation-badge.kjv {
 	background-color: #1a3a4d;
 	color: #66b3ff;
 }
 
-.theme-dark .translation-badge.rst {
+.theme-dark .bible-search-modal .translation-badge.rst {
 	background-color: #3a1a4d;
 	color: #cc99ff;
 }
 
 /* Verse Text */
-.verse-text {
+.bible-search-modal .verse-text {
 	font-size: 14px;
 	line-height: 1.6;
 	color: var(--text-normal);
@@ -443,13 +443,13 @@
 }
 
 /* Highlighting for matched keywords */
-.verse-text strong {
+.bible-search-modal .verse-text strong {
 	font-weight: 600;
 	color: var(--text-accent);
 }
 
 /* Loading State */
-.loading {
+.bible-search-modal .loading {
 	padding: 24px;
 	text-align: center;
 	color: var(--text-muted);
@@ -457,7 +457,7 @@
 }
 
 /* Error State */
-.error {
+.bible-search-modal .error {
 	padding: 16px;
 	background-color: var(--background-modifier-error);
 	color: var(--text-error);
@@ -468,27 +468,27 @@
 }
 
 /* Ensure error text is always readable */
-.theme-light .error {
+.theme-light .bible-search-modal .error {
 	background-color: #fecaca;
 	color: #7f1d1d;
 	border-color: #dc2626;
 }
 
-.theme-dark .error {
+.theme-dark .bible-search-modal .error {
 	background-color: #7f1d1d;
 	color: #fecaca;
 	border-color: #f87171;
 }
 
 /* No Results */
-.no-results {
+.bible-search-modal .no-results {
 	padding: 24px;
 	text-align: center;
 	color: var(--text-muted);
 	font-style: italic;
 }
 
-.no-results-hint {
+.bible-search-modal .no-results-hint {
 	margin-top: 6px;
 	font-size: 12px;
 	font-style: normal;
@@ -695,20 +695,20 @@
 }
 
 /* Scrollbar styling */
-.results-container::-webkit-scrollbar {
+.bible-search-modal .results-container::-webkit-scrollbar {
 	width: 8px;
 }
 
-.results-container::-webkit-scrollbar-track {
+.bible-search-modal .results-container::-webkit-scrollbar-track {
 	background: transparent;
 }
 
-.results-container::-webkit-scrollbar-thumb {
+.bible-search-modal .results-container::-webkit-scrollbar-thumb {
 	background: var(--scrollbar-thumb-color);
 	border-radius: 4px;
 }
 
-.results-container::-webkit-scrollbar-thumb:hover {
+.bible-search-modal .results-container::-webkit-scrollbar-thumb:hover {
 	background: var(--scrollbar-thumb-hover-color);
 }
 
@@ -733,28 +733,28 @@
 		flex-shrink: 0;
 	}
 
-	.results-container {
+	.bible-search-modal .results-container {
 		flex: 1;
 		min-height: 0;
 		max-height: none;
 	}
 
-	.bible-verse-result {
+	.bible-search-modal .bible-verse-result {
 		padding: 10px;
 	}
 
-	.verse-text {
+	.bible-search-modal .verse-text {
 		font-size: 13px;
 	}
 
-	.translation-badge {
+	.bible-search-modal .translation-badge {
 		font-size: 10px;
 		padding: 2px 4px;
 	}
 
 	/* No hover state on touch devices - keep the copy/expand icons visible
 	   rather than hiding an action behind a gesture that doesn't exist */
-	.verse-actions {
+	.bible-search-modal .verse-actions {
 		opacity: 1;
 	}
 }
