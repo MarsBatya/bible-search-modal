@@ -9,7 +9,7 @@ import { DatabaseEngine, getEngineInstance } from './database/engine';
 import { getRandomVerse } from './database/queries';
 import { pickDatabaseFile } from './database/file-picker';
 import type { DatabaseStatus } from './database/status';
-import { formatVerse } from './utils/formatter';
+import { formatVerse, validateTemplate } from './utils/formatter';
 import { verseKey } from './utils/verse-key';
 import { RecentVerseTracker } from './utils/recent-verses';
 import { DatabaseInstance, Translation, TranslationSelection } from './types';
@@ -21,6 +21,7 @@ export default class BibleSearchPlugin extends Plugin {
 	private backgroundWarmTimer: number | null = null;
 	private unloaded = false;
 	private openModals = new Set<BibleSearchModal>();
+	private unloadCallbacks = new Set<() => void>();
 
 	// Remembers the last search query for the session, so reopening the
 	// search modal can pre-fill it (e.g. to insert another verse from the
@@ -93,6 +94,8 @@ export default class BibleSearchPlugin extends Plugin {
 
 	onunload(): void {
 		this.unloaded = true;
+		for (const cb of this.unloadCallbacks) cb();
+		this.unloadCallbacks.clear();
 		for (const modal of this.openModals) modal.close();
 		this.openModals.clear();
 		if (this.backgroundWarmTimer !== null) {
@@ -102,12 +105,28 @@ export default class BibleSearchPlugin extends Plugin {
 		this.dbEngine?.dispose();
 	}
 
+	registerUnloadCallback(callback: () => void): () => void {
+		if (this.unloaded) {
+			callback();
+			return () => {};
+		}
+		this.unloadCallbacks.add(callback);
+		return () => {
+			this.unloadCallbacks.delete(callback);
+		};
+	}
+
 	async loadSettings(): Promise<void> {
 		this.settings = Object.assign(
 			{},
 			DEFAULT_SETTINGS,
 			(await this.loadData()) as Partial<BibleSearchSettings>,
 		);
+		// Keep invalid saved values out of insert commands even before settings
+		// are next saved. Do not write to the vault during startup.
+		if (!validateTemplate(this.settings.verseFormat).valid) {
+			this.settings.verseFormat = DEFAULT_SETTINGS.verseFormat;
+		}
 		// Older builds persisted the example.com URLs as if they were real
 		// defaults. Treat those (and only those) as unconfigured, while
 		// preserving any genuine user-entered URL.
@@ -186,6 +205,10 @@ export default class BibleSearchPlugin extends Plugin {
 		}
 
 		const formatted = formatVerse(verse, this.settings.verseFormat);
+		if (!formatted.trim()) {
+			new Notice('Nothing to insert. Check the verse format in settings.');
+			return;
+		}
 		editor.replaceSelection(formatted);
 		this.markRecentlyInserted(verseKey(verse));
 
@@ -217,7 +240,11 @@ export default class BibleSearchPlugin extends Plugin {
 		if (!verse) {
 			return null;
 		}
-		return formatVerse(verse, verseFormat ?? this.settings.verseFormat);
+		const baseTemplate = verseFormat ?? this.settings.verseFormat;
+		const template = stripMarkup === false
+			? baseTemplate.replace(/\{text\}/g, '{raw_text}')
+			: baseTemplate;
+		return formatVerse(verse, template);
 	}
 
 	/**

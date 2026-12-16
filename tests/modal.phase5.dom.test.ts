@@ -140,6 +140,47 @@ describe('modal phase 5 interaction', () => {
 		document.body.textContent = '';
 	});
 
+	it('preserves selected note text and clipboard for empty single and multi-verse output', async () => {
+		const plugin = createPlugin();
+		const modal = createModal(plugin);
+		const empty = verse(1, { text: '<S>123</S>' });
+		const editor = { replaceRange: vi.fn(), getCursor: vi.fn() };
+		const copy = vi.spyOn(modal as never, 'writeToClipboard' as never).mockResolvedValue(true);
+		modal['targetEditor'] = editor as never;
+		modal['searchQuery'] = 'test';
+		modal['displayedRequestId'] = modal['requestId'];
+		modal['currentResults'] = [empty];
+		modal['selectedVerseKeys'].add(verseKey(empty));
+		modal['insertVerse'](empty);
+		modal['insertSelectedVerses']();
+		await modal['copyVerse'](empty);
+		await modal['copySelectedVerses']();
+		expect(editor.replaceRange).not.toHaveBeenCalled();
+		expect(copy).not.toHaveBeenCalled();
+		expect(plugin.markRecentlyInserted).not.toHaveBeenCalled();
+		modal.onClose();
+	});
+
+	it('copies and inserts a shared parallel selection once in reading order', async () => {
+		const plugin = createPlugin();
+		const modal = createModal(plugin);
+		const first = verse(5);
+		const merged = verse(6, { text: 'Merged', translation: 'RST' });
+		modal['searchQuery'] = 'test';
+		modal['displayedRequestId'] = modal['requestId'];
+		modal['currentResults'] = [first, verse(6)];
+		modal['parallelResults'] = [merged, merged];
+		modal['selectedVerseKeys'] = new Set([verseKey(merged), verseKey(first)]);
+		const copy = vi.spyOn(modal as never, 'writeToClipboard' as never).mockResolvedValue(true);
+		const insert = vi.spyOn(modal as never, 'insertTextAtEditor' as never).mockReturnValue(null);
+		await modal['copySelectedVerses']();
+		modal['insertSelectedVerses']();
+		expect(copy).toHaveBeenCalledWith('Verse 5\nMerged');
+		expect(insert).toHaveBeenCalledWith('Verse 5\nMerged');
+		expect(modal['selectedVerseKeys'].size).toBe(2);
+		modal.onClose();
+	});
+
 	it('navigates from the primary to the parallel verse with arrow keys', async () => {
 		const primary = verse(16);
 		const parallel = verse(16, { translation: 'RST', book_name_short: 'Ин' });
@@ -1003,5 +1044,92 @@ describe('modal phase 5 interaction', () => {
 				?.checked
 		).toBe(true);
 		reopened.onClose();
+	});
+
+	it('restores editor focus once on desktop without overwriting subsequent cursor movement', () => {
+		vi.useFakeTimers();
+		try {
+			platformMock.isMobile = false;
+			const plugin = createPlugin();
+			const modal = createModal(plugin);
+			const editor = {
+				setSelection: vi.fn(),
+				focus: vi.fn(),
+				scrollIntoView: vi.fn(),
+				getCursor: vi.fn(() => ({ line: 2, ch: 5 })),
+			};
+			modal['restoreEditorFocus'](editor as never, { line: 2, ch: 5 });
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+
+			vi.advanceTimersByTime(300);
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			modal.onClose();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('cancels mobile focus retries on user interaction, editor switch, cursor move, or unload', () => {
+		vi.useFakeTimers();
+		try {
+			platformMock.isMobile = true;
+
+			// Case 1: OS drops cursor to 0:0 without user interaction -> retries run.
+			const unloadHandlers = new Set<() => void>();
+			const plugin = {
+				...createPlugin(),
+				registerUnloadCallback: (cb: () => void) => {
+					unloadHandlers.add(cb);
+					return () => unloadHandlers.delete(cb);
+				},
+			};
+			const modal = createModal(plugin);
+			let cursor = { line: 0, ch: 0 };
+			const editor = {
+				setSelection: vi.fn(),
+				focus: vi.fn(),
+				scrollIntoView: vi.fn(),
+				getCursor: vi.fn(() => cursor),
+			};
+			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(50);
+			expect(editor.setSelection).toHaveBeenCalledTimes(2);
+			vi.advanceTimersByTime(200);
+			expect(editor.setSelection).toHaveBeenCalledTimes(3);
+
+			// Case 2: user interaction cancels pending retries.
+			editor.setSelection.mockClear();
+			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
+			window.dispatchEvent(new Event('keydown'));
+			vi.advanceTimersByTime(300);
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+
+			// Case 3: cursor explicitly moved elsewhere cancels retries.
+			editor.setSelection.mockClear();
+			cursor = { line: 10, ch: 2 };
+			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
+			vi.advanceTimersByTime(300);
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+
+			// Case 4: plugin unload cancels retries.
+			editor.setSelection.mockClear();
+			cursor = { line: 0, ch: 0 };
+			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
+			for (const cb of unloadHandlers) cb();
+			vi.advanceTimersByTime(300);
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+
+			// Case 5: active editor switched to another pane cancels retries.
+			editor.setSelection.mockClear();
+			Object.assign(modal.app.workspace, { activeEditor: { editor: {} } });
+			modal['restoreEditorFocus'](editor as never, { line: 3, ch: 8 });
+			vi.advanceTimersByTime(300);
+			expect(editor.setSelection).toHaveBeenCalledTimes(1);
+
+			modal.onClose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

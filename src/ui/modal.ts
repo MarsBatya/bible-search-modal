@@ -876,6 +876,10 @@ export class BibleSearchModal extends Modal {
 	 * modal to hand focus back and scroll there.
 	 */
 	private insertTextAtEditor(text: string): { editor: Editor; endPos: EditorPosition } | null {
+		if (!text.trim()) {
+			new Notice('Nothing to insert. Check the verse format in settings.');
+			return null;
+		}
 		const editor = this.targetEditor ?? this.app.workspace.activeEditor?.editor;
 		if (!editor) {
 			new Notice('No active editor');
@@ -892,25 +896,69 @@ export class BibleSearchModal extends Modal {
 	}
 
 	/**
-	 * Hand focus back to the note editor and scroll to `pos`. Reasserts a
-	 * few times over the next moment rather than once - on mobile, closing
-	 * the modal and dismissing the on-screen keyboard both do their own
-	 * focus handling slightly asynchronously, and if either of those lands
-	 * *after* a single one-shot restore, it can silently win and leave the
-	 * cursor wherever it left it (often the top of the file). Calling
-	 * setSelection/focus repeatedly is cheap and idempotent, so brute-forcing
-	 * "whichever runs last wins" is more reliable here than trying to guess
-	 * the one correct delay.
+	 * Hand focus back to the note editor and scroll to `pos`. On desktop one
+	 * immediate restore suffices; on mobile, closing the modal and dismissing
+	 * the on-screen keyboard can reset focus asynchronously, so schedule
+	 * short fallback retries that cancel immediately on user interaction,
+	 * pane/editor switch, explicit cursor movement, or plugin unload.
 	 */
 	private restoreEditorFocus(editor: Editor, pos: EditorPosition) {
-		const reassert = () => {
+		const apply = () => {
 			editor.setSelection(pos);
 			editor.focus();
 			editor.scrollIntoView({ from: pos, to: pos }, true);
 		};
-		reassert();
-		window.setTimeout(reassert, 50);
-		window.setTimeout(reassert, 250);
+		apply();
+		if (!Platform.isMobile) return;
+
+		let cancelled = false;
+		const timers: number[] = [];
+		const interactionEvents = ['pointerdown', 'touchstart', 'keydown', 'input'] as const;
+		let unregisterUnload: (() => void) | undefined;
+
+		const cancel = () => {
+			if (cancelled) return;
+			cancelled = true;
+			for (const timer of timers) {
+				window.clearTimeout(timer);
+			}
+			timers.length = 0;
+			for (const eventName of interactionEvents) {
+				window.removeEventListener(eventName, cancel, true);
+			}
+			unregisterUnload?.();
+			unregisterUnload = undefined;
+		};
+
+		unregisterUnload = this.plugin.registerUnloadCallback?.(cancel);
+		for (const eventName of interactionEvents) {
+			window.addEventListener(eventName, cancel, true);
+		}
+
+		const retry = (isLast: boolean) => {
+			if (cancelled) return;
+			const active = this.app.workspace.activeEditor;
+			if (active && active.editor !== editor) {
+				cancel();
+				return;
+			}
+			const cursor = typeof editor.getCursor === 'function' ? editor.getCursor() : null;
+			if (
+				cursor &&
+				(cursor.line !== pos.line || cursor.ch !== pos.ch) &&
+				!(cursor.line === 0 && cursor.ch === 0)
+			) {
+				cancel();
+				return;
+			}
+			apply();
+			if (isLast) {
+				cancel();
+			}
+		};
+
+		timers.push(window.setTimeout(() => retry(false), 50));
+		timers.push(window.setTimeout(() => retry(true), 250));
 	}
 
 	/**
@@ -962,6 +1010,10 @@ export class BibleSearchModal extends Modal {
 	private async copyVerse(verse: Verse) {
 		if (!this.hasCurrentResults()) return;
 		const formatted = formatVerse(verse, this.plugin.settings.verseFormat);
+		if (!formatted.trim()) {
+			new Notice('Nothing to copy. Check the verse format in settings.');
+			return;
+		}
 		const copied = await this.writeToClipboard(formatted);
 		if (copied) {
 			new Notice(`Copied: ${verse.book_name_short} ${verse.chapter}:${verse.verse}`);
@@ -985,6 +1037,10 @@ export class BibleSearchModal extends Modal {
 			this.plugin.settings.verseFormat,
 			this.plugin.settings.groupAdjacentVerses,
 		).join('\n');
+		if (!formatted.trim()) {
+			new Notice('Nothing to copy. Check the verse format in settings.');
+			return;
+		}
 
 		const copied = await this.writeToClipboard(formatted);
 		if (copied) {
@@ -1246,16 +1302,19 @@ export class BibleSearchModal extends Modal {
 	 */
 	private getOrderedSelectedVerses(): Verse[] {
 		const ordered: Verse[] = [];
+		// Multiple primary rows can share a merged counterpart (e.g. Ps 13:5–6).
+		// Consume a copy so a key is emitted only at its first visible position.
+		const remaining = new Set(this.selectedVerseKeys);
 
 		this.currentResults.forEach((verse, index) => {
-			if (this.selectedVerseKeys.has(verseKey(verse))) {
+			if (remaining.delete(verseKey(verse))) {
 				ordered.push(verse);
 			}
 
 			// parallelResults is index-aligned with currentResults - see
 			// SearchResult.parallelResults
 			const parallel = this.parallelResults?.[index];
-			if (parallel && this.selectedVerseKeys.has(verseKey(parallel))) {
+			if (parallel && remaining.delete(verseKey(parallel))) {
 				ordered.push(parallel);
 			}
 		});
